@@ -42,3 +42,16 @@ Open `http://localhost:8080/admin` (default login: `admin` / `changeme-safeshare
 cp .env.example .env
 docker compose up -d --build
 ```
+
+## Deploy Anywhere (No CLI Required)
+
+This repository includes **two complete editions** so you can deploy on any infrastructure:
+
+1. **Rust + SQLite + Docker Edition (Root `/`):**
+   - **AWS EC2 / Lightsail (1-Click CloudFormation):** Upload [deploy/aws-cloudformation.yaml](deploy/aws-cloudformation.yaml) in AWS CloudFormation Console (or paste [deploy/aws-ec2-userdata.sh](deploy/aws-ec2-userdata.sh) into Lightsail/EC2 Launch Script).
+   - **Render:** Connect repo in Render Blueprints (`render.yaml` mounts `/data`).
+   - **Railway / Fly.io:** Connect repo (`railway.json` / `fly.toml`).
+2. **Vercel + Supabase Serverless Edition ([vercel-supabase/](vercel-supabase/)):**
+   - Run `vercel-supabase/supabase/schema.sql` in Supabase SQL Editor.
+   - Import `https://github.com/Kehityss/Safeshare` into Vercel with **Root Directory = `vercel-supabase`**.
+   - Supports direct signed Supabase Storage uploads (bypasses Vercel's 4.5 MB body limit) + Google Drive API & OneDrive Graph API sync.

@@ -1,0 +1,71 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Safeshare — Self-Hosted Blind Event Photo Drop (Docker on AWS EC2 with Persistent EBS Volume)
+
+Parameters:
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.micro, t3.small, t3.medium]
+  AdminPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Default: changeme-safeshare
+  LatestUbuntuAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+
+Resources:
+  SafeshareSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow HTTP 8080 and HTTPS 443 for Safeshare
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+
+  SafeshareInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref InstanceType
+      ImageId: !Ref LatestUbuntuAmi
+      SecurityGroupIds: [!Ref SafeshareSG]
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: 30
+            VolumeType: gp3
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          apt-get update -y
+          apt-get install -y docker.io git curl
+          systemctl enable --now docker
+          mkdir -p /opt/safeshare/data
+          git clone https://github.com/Kehityss/Safeshare.git /opt/safeshare/repo
+          cd /opt/safeshare/repo
+          PUBLIC_IP=$(curl -s http://169.254.169.254/latest/meta-data/public-ipv4 || echo "localhost")
+          cat > .env <<EOF
+          HOST=0.0.0.0
+          PORT=8080
+          DATA_DIR=/data
+          PUBLIC_URL=http://${PUBLIC_IP}:8080
+          ADMIN_USERNAME=admin
+          ADMIN_PASSWORD=${AdminPassword}
+          ALLOWED_ORIGINS=*
+          FRAME_ANCESTORS='self' https://*.zoho.com https://*.zohocreator.com https://*.zoho.in
+          EOF
+          docker build -t safeshare:latest .
+          docker run -d --name safeshare --restart unless-stopped -p 8080:8080 --env-file .env -v /opt/safeshare/data:/data safeshare:latest
+
+Outputs:
+  AdminPanelURL:
+    Description: Safeshare Admin Panel
+    Value: !Sub "http://${SafeshareInstance.PublicIp}:8080/admin"

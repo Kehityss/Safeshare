@@ -1,0 +1,267 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Cloud, Database, KeyRound, PlugZap, Star, Trash2, XCircle } from 'lucide-react';
+import { GlassCard, GlassModal, PillButton, SegmentedControl, StatusBadge } from '@/components/GlassUI';
+import { apiFetch } from '@/lib/client-utils';
+
+type StorageKind = 'gdrive' | 'onedrive_graph' | 'supabase';
+
+interface StorageTarget {
+  id: string;
+  name: string;
+  kind: StorageKind;
+  is_default: boolean;
+  summary: Record<string, unknown>;
+}
+
+export default function StoragePage() {
+  const [targets, setTargets] = useState<StorageTarget[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [modalOpen, setModalOpen] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState<StorageKind>('gdrive');
+  const [isDefault, setIsDefault] = useState(true);
+
+  const [gdMode, setGdMode] = useState<'service_account' | 'oauth'>('service_account');
+  const [gdSaJson, setGdSaJson] = useState('');
+  const [gdClientId, setGdClientId] = useState('');
+  const [gdClientSecret, setGdClientSecret] = useState('');
+  const [gdRefreshToken, setGdRefreshToken] = useState('');
+  const [gdFolderId, setGdFolderId] = useState('');
+
+  const [odClientId, setOdClientId] = useState('');
+  const [odTenantId, setOdTenantId] = useState('common');
+  const [odClientSecret, setOdClientSecret] = useState('');
+  const [odRefreshToken, setOdRefreshToken] = useState('');
+  const [odRootFolderId, setOdRootFolderId] = useState('');
+
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string; details?: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ targets: StorageTarget[] }>('/api/admin/storage');
+      setTargets(res.targets);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const openNew = (k: StorageKind) => {
+    setEditingId(null);
+    setName('');
+    setKind(k);
+    setIsDefault(targets.length === 0);
+    setGdMode('service_account');
+    setGdSaJson('');
+    setGdClientId('');
+    setGdClientSecret('');
+    setGdRefreshToken('');
+    setGdFolderId('');
+    setOdClientId('');
+    setOdTenantId('common');
+    setOdClientSecret('');
+    setOdRefreshToken('');
+    setOdRootFolderId('');
+    setTestResult(null);
+    setModalOpen(true);
+  };
+
+  const payload = () => {
+    if (kind === 'supabase') return { kind: 'supabase' };
+    if (kind === 'gdrive') {
+      return {
+        kind: 'gdrive',
+        auth_mode: gdMode,
+        service_account_json: gdSaJson,
+        client_id: gdClientId,
+        client_secret: gdClientSecret,
+        refresh_token: gdRefreshToken,
+        parent_folder_id: gdFolderId,
+      };
+    }
+    return {
+      kind: 'onedrive_graph',
+      client_id: odClientId,
+      tenant_id: odTenantId,
+      client_secret: odClientSecret,
+      refresh_token: odRefreshToken,
+      root_folder_id: odRootFolderId,
+    };
+  };
+
+  const testInline = async () => {
+    setTesting(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string; details?: string }>('/api/admin/storage/test-inline', {
+        method: 'POST',
+        body: JSON.stringify(payload()),
+      });
+      setTestResult(res);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await apiFetch('/api/admin/storage', {
+        method: 'POST',
+        body: JSON.stringify({ id: editingId, name, is_default: isDefault, config: payload() }),
+      });
+      setModalOpen(false);
+      await load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testSaved = async (id: string) => {
+    const res = await apiFetch<{ ok: boolean; message: string }>(`/api/admin/storage/${id}/test`, { method: 'POST' });
+    alert(`${res.ok ? 'Connected' : 'Error'}: ${res.message}`);
+  };
+
+  const del = async (id: string) => {
+    if (!confirm('Remove storage target?')) return;
+    await apiFetch(`/api/admin/storage/${id}`, { method: 'DELETE' });
+    await load();
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Cloud Storage &amp; APIs</h1>
+          <p className="text-sm text-slate-600">Type Google Drive API credentials, connect OneDrive Graph, or use Supabase Storage.</p>
+        </div>
+        <div className="flex gap-2">
+          <PillButton variant="secondary" onClick={() => openNew('onedrive_graph')}>
+            <Cloud className="w-4 h-4 text-[#007AFF]" /> OneDrive Cloud API
+          </PillButton>
+          <PillButton onClick={() => openNew('gdrive')}>
+            <KeyRound className="w-4 h-4" /> Type Google Drive API
+          </PillButton>
+        </div>
+      </div>
+
+      {loading ? (
+        <GlassCard className="p-8 text-center text-sm text-slate-500">Loading...</GlassCard>
+      ) : targets.length === 0 ? (
+        <GlassCard className="p-10 text-center space-y-3">
+          <p className="font-semibold">Using Default Supabase Private Bucket</p>
+          <p className="text-sm text-slate-600">Add Google Drive API or OneDrive Graph to mirror every event folder automatically.</p>
+        </GlassCard>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {targets.map((t) => (
+            <GlassCard key={t.id} className="p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-lg font-semibold">{t.name}</h3>
+                    {t.is_default && <StatusBadge tone="blue"><Star className="w-3 h-3" /> Default</StatusBadge>}
+                  </div>
+                  <StatusBadge tone={t.summary.has_credentials ? 'success' : 'warning'}>
+                    {t.summary.has_credentials ? 'Configured' : 'Needs Credentials'}
+                  </StatusBadge>
+                </div>
+                <p className="text-xs font-mono-code text-slate-500">{t.kind}</p>
+              </div>
+              <div className="flex gap-2 pt-2 border-t border-slate-900/6">
+                <PillButton variant="secondary" onClick={() => testSaved(t.id)} className="!min-h-[38px] text-xs flex-1">
+                  <PlugZap className="w-3.5 h-3.5" /> Test Connection
+                </PillButton>
+                <button type="button" onClick={() => del(t.id)} className="w-10 h-10 rounded-full text-rose-600 hover:bg-rose-500/12 flex items-center justify-center cursor-pointer">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </GlassCard>
+          ))}
+        </div>
+      )}
+
+      <GlassModal open={modalOpen} title="Configure Cloud Storage" onClose={() => setModalOpen(false)} maxWidth="max-w-2xl">
+        <form onSubmit={save} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Target Name" className="ios-input min-h-[44px] px-4 rounded-2xl text-sm" />
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} className="w-4 h-4 accent-[#007AFF]" />
+              <span>Set as default</span>
+            </label>
+          </div>
+
+          <SegmentedControl
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: 'gdrive', label: 'Google Drive API' },
+              { value: 'onedrive_graph', label: 'OneDrive Graph API' },
+              { value: 'supabase', label: 'Supabase Bucket' },
+            ]}
+          />
+
+          {kind === 'gdrive' && (
+            <div className="space-y-3 p-4 rounded-2xl bg-white/60">
+              <SegmentedControl
+                value={gdMode}
+                onChange={setGdMode}
+                options={[
+                  { value: 'service_account', label: 'Service Account JSON' },
+                  { value: 'oauth', label: 'OAuth Credentials' },
+                ]}
+              />
+              <input type="text" required value={gdFolderId} onChange={(e) => setGdFolderId(e.target.value)} placeholder="Google Drive Parent Folder URL or ID" className="ios-input w-full min-h-[44px] px-4 rounded-2xl text-sm font-mono-code" />
+              {gdMode === 'service_account' ? (
+                <textarea rows={5} value={gdSaJson} onChange={(e) => setGdSaJson(e.target.value)} placeholder='Paste Service Account JSON' className="ios-input w-full p-3 rounded-2xl text-xs font-mono-code" />
+              ) : (
+                <div className="space-y-2">
+                  <input type="text" value={gdClientId} onChange={(e) => setGdClientId(e.target.value)} placeholder="Client ID" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+                  <input type="password" value={gdClientSecret} onChange={(e) => setGdClientSecret(e.target.value)} placeholder="Client Secret" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+                  <input type="password" value={gdRefreshToken} onChange={(e) => setGdRefreshToken(e.target.value)} placeholder="Refresh Token" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+                </div>
+              )}
+            </div>
+          )}
+
+          {kind === 'onedrive_graph' && (
+            <div className="space-y-2.5 p-4 rounded-2xl bg-white/60">
+              <input type="text" required value={odClientId} onChange={(e) => setOdClientId(e.target.value)} placeholder="Microsoft Entra Client ID" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+              <input type="text" value={odTenantId} onChange={(e) => setOdTenantId(e.target.value)} placeholder="Tenant ID (common)" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+              <input type="password" value={odClientSecret} onChange={(e) => setOdClientSecret(e.target.value)} placeholder="Client Secret (optional)" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+              <input type="password" value={odRefreshToken} onChange={(e) => setOdRefreshToken(e.target.value)} placeholder="Refresh Token" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+              <input type="text" value={odRootFolderId} onChange={(e) => setOdRootFolderId(e.target.value)} placeholder="Parent Folder ID (blank = Root)" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+            </div>
+          )}
+
+          {testResult && (
+            <div className={`p-3 rounded-2xl text-xs flex items-start gap-2 ${testResult.ok ? 'bg-emerald-500/10 text-emerald-800' : 'bg-rose-500/10 text-rose-800'}`}>
+              {testResult.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
+              <span>{testResult.message}</span>
+            </div>
+          )}
+
+          <div className="flex justify-between gap-2">
+            <PillButton variant="secondary" onClick={testInline} disabled={testing}>
+              <Database className="w-4 h-4" /> {testing ? 'Testing...' : 'Test Connection'}
+            </PillButton>
+            <div className="flex gap-2">
+              <PillButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</PillButton>
+              <PillButton type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save'}</PillButton>
+            </div>
+          </div>
+        </form>
+      </GlassModal>
+    </div>
+  );
+}

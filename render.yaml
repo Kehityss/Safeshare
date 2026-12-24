@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: safeshare
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: safeshare-data
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: "8080"
+      - key: DATA_DIR
+        value: /data
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        value: "*"
+      - key: FRAME_ANCESTORS
+        value: "'self' https://*.zoho.com https://*.zohocreator.com https://*.zoho.in"

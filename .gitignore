@@ -2,6 +2,9 @@
 /target/
 /web/node_modules/
 /web/dist/
+/vercel-supabase/.next/
+/vercel-supabase/node_modules/
+/vercel-supabase/out/
 
 # Runtime data & secrets
 /data/
