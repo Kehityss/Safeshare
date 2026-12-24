@@ -60,6 +60,13 @@ pub struct RetrySyncReq {
     pub event_id: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct TelegramChatsReq {
+    pub target_id: Option<String>,
+    pub bot_token: Option<String>,
+    pub api_base_url: Option<String>,
+}
+
 pub async fn list_targets(State(state): State<AppState>, _session: AdminSession) -> Response {
     let Ok(rows) = state.db.list_storage_targets() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -226,6 +233,17 @@ fn merge_preserved_secrets(next: &mut StorageConfig, prev: &StorageConfig) {
         ) => {
             if secret_key.trim().is_empty() {
                 *secret_key = prev_sk.clone();
+            }
+        }
+        (
+            StorageConfig::Telegram { bot_token, .. },
+            StorageConfig::Telegram {
+                bot_token: prev_tok,
+                ..
+            },
+        ) => {
+            if bot_token.trim().is_empty() {
+                *bot_token = prev_tok.clone();
             }
         }
         _ => {}
@@ -441,4 +459,41 @@ pub async fn retry_failed_syncs(
         .unwrap_or(0);
     state.sync_notify.notify_one();
     Json(serde_json::json!({ "requeued": count })).into_response()
+}
+
+pub async fn telegram_list_chats(
+    State(state): State<AppState>,
+    _session: AdminSession,
+    Json(body): Json<TelegramChatsReq>,
+) -> Response {
+    let mut token = body.bot_token.unwrap_or_default();
+    let mut base_url = body.api_base_url.unwrap_or_default();
+
+    if token.trim().is_empty() {
+        if let Some(tid) = body.target_id.as_deref() {
+            if let Ok(Some(row)) = state.db.get_storage_target(tid) {
+                if let Ok(dec) = crypto::decrypt_json_secret(&state.config.master_key, &row.config_json_enc) {
+                    if let Ok(StorageConfig::Telegram { bot_token, api_base_url, .. }) = serde_json::from_str(&dec) {
+                        token = bot_token;
+                        if base_url.trim().is_empty() {
+                            base_url = api_base_url;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    match storage::telegram::detect_recent_chats(&token, Some(&base_url)).await {
+        Ok((bot_username, chats)) => Json(serde_json::json!({
+            "bot_username": bot_username,
+            "chats": chats
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": format!("{e:#}") })),
+        )
+            .into_response(),
+    }
 }

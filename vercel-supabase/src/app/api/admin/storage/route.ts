@@ -56,6 +56,8 @@ export async function POST(req: NextRequest) {
       } else if (nextConfig.kind === 'onedrive_graph' && prevCfg.kind === 'onedrive_graph') {
         if (!nextConfig.client_secret?.trim()) nextConfig.client_secret = prevCfg.client_secret;
         if (!nextConfig.refresh_token?.trim()) nextConfig.refresh_token = prevCfg.refresh_token;
+      } else if (nextConfig.kind === 'telegram' && prevCfg.kind === 'telegram') {
+        if (!nextConfig.bot_token?.trim()) nextConfig.bot_token = prevCfg.bot_token;
       }
     }
   }

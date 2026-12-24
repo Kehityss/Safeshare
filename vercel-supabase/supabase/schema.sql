@@ -5,7 +5,7 @@ create extension if not exists "pgcrypto";
 create table if not exists public.storage_targets (
   id uuid primary key default gen_random_uuid(),
   name text not null,
-  kind text not null check (kind in ('supabase', 'gdrive', 'onedrive_graph')),
+  kind text not null check (kind in ('supabase', 'gdrive', 'onedrive_graph', 'telegram')),
   is_default boolean not null default false,
   config_json_enc text not null,
   public_summary jsonb not null default '{}'::jsonb,

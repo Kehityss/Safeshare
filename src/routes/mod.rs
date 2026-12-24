@@ -88,6 +88,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/admin/storage/onedrive/folders", post(admin_storage::onedrive_list_folders))
         .route("/admin/storage/gdrive/oauth-url", post(admin_storage::gdrive_oauth_url))
         .route("/admin/storage/gdrive/exchange", post(admin_storage::gdrive_exchange))
+        .route("/admin/storage/telegram/chats", post(admin_storage::telegram_list_chats))
         .route("/admin/fs/browse", get(admin_storage::browse_fs))
         .route("/admin/fs/mkdir", post(admin_storage::mkdir_fs))
         .route("/admin/sync/retry", post(admin_storage::retry_failed_syncs))

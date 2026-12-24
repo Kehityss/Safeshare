@@ -26,6 +26,13 @@ export type CloudStorageConfig =
       refresh_token?: string;
       drive_user_id?: string;
       root_folder_id?: string;
+    }
+  | {
+      kind: 'telegram';
+      bot_token: string;
+      chat_id: string;
+      topic_thread_id?: string;
+      api_base_url?: string;
     };
 
 export function extractDriveFolderId(raw: string): string {
@@ -64,13 +71,86 @@ export function buildPublicSummary(cfg: CloudStorageConfig): Record<string, unkn
           : Boolean(cfg.client_id && cfg.client_secret && cfg.refresh_token),
     };
   }
+  if (cfg.kind === 'onedrive_graph') {
+    return {
+      kind: 'onedrive_graph',
+      client_id: cfg.client_id,
+      tenant_id: cfg.tenant_id || 'common',
+      drive_user_id: cfg.drive_user_id || '',
+      root_folder_id: cfg.root_folder_id || '',
+      has_credentials: Boolean(cfg.client_id && (cfg.refresh_token || cfg.client_secret)),
+    };
+  }
+  const maskedToken =
+    (cfg.bot_token || '').length <= 4
+      ? '****'
+      : `****${cfg.bot_token.slice(cfg.bot_token.length - 4)}`;
   return {
-    kind: 'onedrive_graph',
-    client_id: cfg.client_id,
-    tenant_id: cfg.tenant_id || 'common',
-    drive_user_id: cfg.drive_user_id || '',
-    root_folder_id: cfg.root_folder_id || '',
-    has_credentials: Boolean(cfg.client_id && (cfg.refresh_token || cfg.client_secret)),
+    kind: 'telegram',
+    chat_id: cfg.chat_id || '',
+    topic_thread_id: cfg.topic_thread_id || '',
+    api_base_url: cfg.api_base_url || '',
+    bot_token_masked: maskedToken,
+    has_bot_token: Boolean(cfg.bot_token?.trim()),
+    has_credentials: Boolean(cfg.bot_token?.trim() && cfg.chat_id?.trim()),
+  };
+}
+
+function getTelegramBase(apiBaseUrl?: string): string {
+  const b = (apiBaseUrl || '').trim().replace(/\/$/, '');
+  return b || 'https://api.telegram.org';
+}
+
+function parseTelegramRef(raw: string): { chatId: string; msgId: number; fileId: string } | null {
+  const parts = raw.split('|');
+  if (parts.length < 4 || parts[0] !== 'tg') return null;
+  const chatId = parts[1];
+  const msgId = Number(parts[2]);
+  const fileId = parts.slice(3).join('|');
+  if (!chatId || !Number.isFinite(msgId) || !fileId) return null;
+  return { chatId, msgId, fileId };
+}
+
+export async function detectTelegramChats(botToken: string, apiBaseUrl?: string) {
+  const token = botToken.trim();
+  if (!token) throw new Error('Bot token is required');
+  const base = getTelegramBase(apiBaseUrl);
+  const meRes = await fetch(`${base}/bot${token}/getMe`);
+  const meJson = (await meRes.json()) as {
+    ok?: boolean;
+    description?: string;
+    result?: { username?: string };
+  };
+  if (!meRes.ok || !meJson.ok) {
+    throw new Error(meJson.description || 'Invalid Telegram bot token');
+  }
+  const updRes = await fetch(`${base}/bot${token}/getUpdates?limit=100`);
+  const updJson = (await updRes.json()) as {
+    ok?: boolean;
+    result?: Array<Record<string, { chat?: { id?: number; title?: string; username?: string; first_name?: string; type?: string; is_forum?: boolean } }>>;
+  };
+  const map = new Map<
+    string,
+    { chat_id: string; title: string; chat_type: string; username: string | null; is_forum: boolean }
+  >();
+  for (const upd of updJson.result || []) {
+    for (const key of ['message', 'edited_message', 'channel_post', 'my_chat_member', 'chat_member']) {
+      const chat = upd[key]?.chat;
+      if (chat?.id !== undefined) {
+        const cid = String(chat.id);
+        map.set(cid, {
+          chat_id: cid,
+          title: chat.title || chat.username || chat.first_name || cid,
+          chat_type: chat.type || 'chat',
+          username: chat.username || null,
+          is_forum: Boolean(chat.is_forum),
+        });
+      }
+    }
+  }
+  return {
+    bot_username: meJson.result?.username || 'bot',
+    chats: Array.from(map.values()),
   };
 }
 
@@ -175,6 +255,46 @@ export async function testCloudConnection(
         ok: true,
         message: `Connected to Google Drive folder: ${info.name || info.id}`,
         details: `Folder ID: ${info.id}`,
+      };
+    }
+    if (cfg.kind === 'telegram') {
+      const token = cfg.bot_token?.trim();
+      const chatId = cfg.chat_id?.trim();
+      if (!token || !chatId) {
+        return { ok: false, message: 'Telegram Bot Token and Chat ID are required' };
+      }
+      const base = getTelegramBase(cfg.api_base_url);
+      const meRes = await fetch(`${base}/bot${token}/getMe`);
+      const meJson = (await meRes.json()) as {
+        ok?: boolean;
+        description?: string;
+        result?: { username?: string };
+      };
+      if (!meRes.ok || !meJson.ok) {
+        return { ok: false, message: meJson.description || 'Invalid Telegram bot token' };
+      }
+      const chatRes = await fetch(
+        `${base}/bot${token}/getChat?chat_id=${encodeURIComponent(chatId)}`,
+      );
+      const chatJson = (await chatRes.json()) as {
+        ok?: boolean;
+        description?: string;
+        result?: { title?: string; username?: string; first_name?: string; type?: string; is_forum?: boolean };
+      };
+      if (!chatRes.ok || !chatJson.ok) {
+        return { ok: false, message: chatJson.description || 'Bot cannot access this chat' };
+      }
+      const title =
+        chatJson.result?.title ||
+        chatJson.result?.username ||
+        chatJson.result?.first_name ||
+        chatId;
+      return {
+        ok: true,
+        message: `Connected @${meJson.result?.username || 'bot'} → ${title} (${chatJson.result?.type || 'chat'})`,
+        details: chatJson.result?.is_forum
+          ? 'Forum topics enabled — each event creates a separate topic unless Topic ID is fixed.'
+          : `Chat ID: ${chatId}`,
       };
     }
     const token = await getOneDriveAccessToken(cfg);
@@ -459,6 +579,91 @@ export async function syncMediaItemToTarget(
       const uploaded = (await upRes.json()) as { id: string; webUrl?: string };
       remoteFileId = uploaded.id;
       remoteWebUrl = uploaded.webUrl || null;
+    } else if (resolved.config.kind === 'telegram') {
+      const cfg = resolved.config;
+      const base = getTelegramBase(cfg.api_base_url);
+      const token = cfg.bot_token.trim();
+      const chatId = cfg.chat_id.trim();
+      let threadId = cfg.topic_thread_id?.trim() || eventRow.remote_folder_id || '';
+      if (!threadId) {
+        const chatRes = await fetch(
+          `${base}/bot${token}/getChat?chat_id=${encodeURIComponent(chatId)}`,
+        );
+        const chatJson = chatRes.ok
+          ? ((await chatRes.json()) as { ok?: boolean; result?: { is_forum?: boolean } })
+          : {};
+        if (chatJson.result?.is_forum) {
+          const topicRes = await fetch(`${base}/bot${token}/createForumTopic`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chatId,
+              name: sanitizeFolderName(eventRow.folder_name),
+            }),
+          });
+          if (topicRes.ok) {
+            const topicJson = (await topicRes.json()) as {
+              ok?: boolean;
+              result?: { message_thread_id?: number };
+            };
+            if (topicJson.result?.message_thread_id) {
+              threadId = String(topicJson.result.message_thread_id);
+              await sb
+                .from('events')
+                .update({ remote_folder_id: threadId })
+                .eq('id', eventRow.id);
+            }
+          }
+        }
+      }
+
+      const form = new FormData();
+      form.append('chat_id', chatId);
+      form.append('caption', `${sanitizeFolderName(eventRow.folder_name)} · ${safeFile}`);
+      if (threadId && Number(threadId) > 0) {
+        form.append('message_thread_id', threadId);
+      }
+      form.append(
+        'document',
+        new Blob([new Uint8Array(bytes)], { type: mediaRow.mime_type || 'application/octet-stream' }),
+        safeFile,
+      );
+
+      const upRes = await fetch(`${base}/bot${token}/sendDocument`, {
+        method: 'POST',
+        body: form,
+      });
+      const upJson = (await upRes.json()) as {
+        ok?: boolean;
+        description?: string;
+        result?: {
+          message_id?: number;
+          chat?: { id?: number; username?: string };
+          document?: { file_id?: string };
+          video?: { file_id?: string };
+          animation?: { file_id?: string };
+          audio?: { file_id?: string };
+          photo?: Array<{ file_id?: string }>;
+        };
+      };
+      if (!upRes.ok || !upJson.ok || !upJson.result?.message_id) {
+        throw new Error(upJson.description || 'Telegram sendDocument failed');
+      }
+      const msg = upJson.result;
+      const fid =
+        msg.document?.file_id ||
+        msg.video?.file_id ||
+        msg.animation?.file_id ||
+        msg.audio?.file_id ||
+        msg.photo?.[msg.photo.length - 1]?.file_id;
+      if (!fid) throw new Error('Telegram response missing file_id');
+      const actualChat = msg.chat?.id ? String(msg.chat.id) : chatId;
+      remoteFileId = `tg|${actualChat}|${msg.message_id}|${fid}`;
+      if (msg.chat?.username) {
+        remoteWebUrl = `https://t.me/${msg.chat.username}/${msg.message_id}`;
+      } else if (actualChat.startsWith('-100')) {
+        remoteWebUrl = `https://t.me/c/${actualChat.slice(4)}/${msg.message_id}`;
+      }
     }
 
     const updatePayload: Record<string, unknown> = {
@@ -536,6 +741,27 @@ export async function downloadMediaBuffer(
     if (!res.ok) throw new Error(`OneDrive download failed: ${res.status}`);
     return Buffer.from(await res.arrayBuffer());
   }
+  if (resolved.config.kind === 'telegram') {
+    const cfg = resolved.config;
+    const base = getTelegramBase(cfg.api_base_url);
+    const token = cfg.bot_token.trim();
+    const parsed = parseTelegramRef(mediaRow.remote_file_id);
+    const fileId = parsed?.fileId || mediaRow.remote_file_id;
+    const gfRes = await fetch(
+      `${base}/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`,
+    );
+    const gfJson = (await gfRes.json()) as {
+      ok?: boolean;
+      description?: string;
+      result?: { file_path?: string };
+    };
+    if (!gfRes.ok || !gfJson.ok || !gfJson.result?.file_path) {
+      throw new Error(gfJson.description || 'Telegram getFile failed');
+    }
+    const dlRes = await fetch(`${base}/file/bot${token}/${gfJson.result.file_path.replace(/^\/+/, '')}`);
+    if (!dlRes.ok) throw new Error(`Telegram file download failed: ${dlRes.status}`);
+    return Buffer.from(await dlRes.arrayBuffer());
+  }
   throw new Error('Unsupported remote download backend');
 }
 
@@ -577,6 +803,15 @@ export async function deleteRemoteMedia(
     await fetch(`${prefix}/items/${encodeURIComponent(remoteFileId)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
+    });
+  } else if (resolved.config.kind === 'telegram') {
+    const parsed = parseTelegramRef(remoteFileId);
+    if (!parsed) return;
+    const base = getTelegramBase(resolved.config.api_base_url);
+    await fetch(`${base}/bot${resolved.config.bot_token.trim()}/deleteMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: parsed.chatId, message_id: parsed.msgId }),
     });
   }
 }

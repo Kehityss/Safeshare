@@ -3,6 +3,7 @@ pub mod local;
 pub mod oauth;
 pub mod onedrive;
 pub mod s3;
+pub mod telegram;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -53,6 +54,14 @@ pub enum StorageConfig {
         #[serde(default)]
         force_path_style: bool,
     },
+    Telegram {
+        bot_token: String,
+        chat_id: String,
+        #[serde(default)]
+        topic_thread_id: String,
+        #[serde(default)]
+        api_base_url: String,
+    },
 }
 
 fn default_gdrive_mode() -> String {
@@ -66,6 +75,7 @@ impl StorageConfig {
             StorageConfig::OnedriveGraph { .. } => "onedrive_graph",
             StorageConfig::Gdrive { .. } => "gdrive",
             StorageConfig::S3 { .. } => "s3",
+            StorageConfig::Telegram { .. } => "telegram",
         }
     }
 
@@ -140,6 +150,20 @@ impl StorageConfig {
                 "force_path_style": force_path_style,
                 "has_credentials": !access_key.is_empty() && !secret_key.is_empty(),
             }),
+            StorageConfig::Telegram {
+                bot_token,
+                chat_id,
+                topic_thread_id,
+                api_base_url,
+            } => serde_json::json!({
+                "kind": "telegram",
+                "chat_id": chat_id,
+                "topic_thread_id": topic_thread_id,
+                "api_base_url": api_base_url,
+                "bot_token_masked": mask_tail(bot_token),
+                "has_bot_token": !bot_token.trim().is_empty(),
+                "has_credentials": !bot_token.trim().is_empty() && !chat_id.trim().is_empty(),
+            }),
         }
     }
 }
@@ -211,6 +235,9 @@ pub fn build_backend(config: &StorageConfig) -> Result<Box<dyn StorageBackend>> 
             Ok(Box::new(gdrive::GoogleDriveStorage::new(config.clone())?))
         }
         StorageConfig::S3 { .. } => Ok(Box::new(s3::S3Storage::new(config.clone())?)),
+        StorageConfig::Telegram { .. } => {
+            Ok(Box::new(telegram::TelegramStorage::new(config.clone())?))
+        }
     }
 }
 
@@ -323,5 +350,15 @@ mod tests {
         assert!(!summary.contains("TOP_SECRET_123"));
         assert!(!summary.contains("REFRESH_999"));
         assert!(summary.contains("folder_abc"));
+
+        let tg = StorageConfig::Telegram {
+            bot_token: "123456:SECRET_BOT_TOK_XYZ".into(),
+            chat_id: "-1001234567890".into(),
+            topic_thread_id: "77".into(),
+            api_base_url: String::new(),
+        };
+        let tg_summary = tg.public_summary().to_string();
+        assert!(!tg_summary.contains("SECRET_BOT_TOK_XYZ"));
+        assert!(tg_summary.contains("-1001234567890"));
     }
 }

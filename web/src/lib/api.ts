@@ -138,11 +138,19 @@ export interface MediaItem {
 export interface StorageTarget {
   id: string;
   name: string;
-  kind: 'local_onedrive' | 'onedrive_graph' | 'gdrive' | 's3';
+  kind: 'local_onedrive' | 'onedrive_graph' | 'gdrive' | 's3' | 'telegram';
   is_default: boolean;
   summary: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+}
+
+export interface DetectedTelegramChat {
+  chat_id: string;
+  title: string;
+  chat_type: string;
+  username: string | null;
+  is_forum: boolean;
 }
 
 export interface FsBrowseResponse {

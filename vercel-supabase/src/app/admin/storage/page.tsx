@@ -39,9 +39,17 @@ import {
   supportsFileExplorerPicker,
 } from '@/lib/explorer-sync';
 
-type StorageKind = 'explorer' | 'gdrive' | 'onedrive_graph' | 'supabase';
+type StorageKind = 'explorer' | 'telegram' | 'gdrive' | 'onedrive_graph' | 'supabase';
 type PageTab = 'oauth' | 'manual';
 type OAuthProvider = 'gdrive' | 'onedrive';
+
+interface DetectedTelegramChat {
+  chat_id: string;
+  title: string;
+  chat_type: string;
+  username: string | null;
+  is_forum: boolean;
+}
 
 interface SelectedFolder {
   id: string;
@@ -68,7 +76,7 @@ interface RemoteFolderItem {
 interface StorageTarget {
   id: string;
   name: string;
-  kind: 'gdrive' | 'onedrive_graph' | 'supabase';
+  kind: 'gdrive' | 'onedrive_graph' | 'supabase' | 'telegram';
   is_default: boolean;
   summary: Record<string, unknown>;
 }
@@ -124,6 +132,13 @@ export default function StoragePage() {
   const [odClientSecret, setOdClientSecret] = useState('');
   const [odRefreshToken, setOdRefreshToken] = useState('');
   const [odRootFolderId, setOdRootFolderId] = useState('');
+
+  const [tgBotToken, setTgBotToken] = useState('');
+  const [tgChatId, setTgChatId] = useState('');
+  const [tgTopicThreadId, setTgTopicThreadId] = useState('');
+  const [tgApiBaseUrl, setTgApiBaseUrl] = useState('');
+  const [tgDetectedChats, setTgDetectedChats] = useState<DetectedTelegramChat[]>([]);
+  const [detectingTg, setDetectingTg] = useState(false);
 
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
@@ -355,12 +370,26 @@ export default function StoragePage() {
     setOdClientSecret('');
     setOdRefreshToken('');
     setOdRootFolderId('');
+    setTgBotToken('');
+    setTgChatId('');
+    setTgTopicThreadId('');
+    setTgApiBaseUrl('');
+    setTgDetectedChats([]);
     setTestResult(null);
     setModalOpen(true);
   };
 
   const payload = () => {
     if (kind === 'supabase') return { kind: 'supabase' };
+    if (kind === 'telegram') {
+      return {
+        kind: 'telegram',
+        bot_token: tgBotToken,
+        chat_id: tgChatId,
+        topic_thread_id: tgTopicThreadId,
+        api_base_url: tgApiBaseUrl,
+      };
+    }
     if (kind === 'gdrive') {
       return {
         kind: 'gdrive',
@@ -380,6 +409,38 @@ export default function StoragePage() {
       refresh_token: odRefreshToken,
       root_folder_id: odRootFolderId,
     };
+  };
+
+  const detectTelegramChats = async () => {
+    setDetectingTg(true);
+    setTestResult(null);
+    try {
+      const res = await apiFetch<{ bot_username: string; chats: DetectedTelegramChat[] }>(
+        '/api/admin/storage/telegram/chats',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            target_id: editingId,
+            bot_token: tgBotToken || null,
+            api_base_url: tgApiBaseUrl || null,
+          }),
+        },
+      );
+      setTgDetectedChats(res.chats);
+      if (res.chats.length === 0) {
+        setTestResult({
+          ok: true,
+          message: `Bot @${res.bot_username} verified, but no recent messages found. Send a message in your target group/channel or paste the Chat ID.`,
+        });
+      }
+    } catch (e) {
+      setTestResult({
+        ok: false,
+        message: e instanceof Error ? e.message : 'Failed detecting Telegram chats',
+      });
+    } finally {
+      setDetectingTg(false);
+    }
   };
 
   const testInline = async () => {
@@ -641,7 +702,10 @@ export default function StoragePage() {
               <HardDrive className="w-10 h-10 text-[#007AFF] mx-auto" />
               <h2 className="text-lg font-semibold">Default Supabase Storage</h2>
               <div className="flex flex-wrap justify-center gap-2.5">
-                <PillButton onClick={() => openNew('gdrive')}>Manual Google Drive API</PillButton>
+                <PillButton onClick={() => openNew('telegram')}>Telegram Chat Storage</PillButton>
+                <PillButton variant="secondary" onClick={() => openNew('gdrive')}>
+                  Manual Google Drive API
+                </PillButton>
                 <PillButton variant="secondary" onClick={() => openNew('onedrive_graph')}>
                   Manual OneDrive Cloud
                 </PillButton>
@@ -661,7 +725,9 @@ export default function StoragePage() {
                           </StatusBadge>
                         )}
                       </div>
-                      <p className="text-xs font-mono-code text-slate-500 mt-0.5 truncate">{t.kind}</p>
+                      <p className="text-xs font-mono-code text-slate-500 mt-0.5 truncate">
+                        {t.kind === 'telegram' ? `Telegram Chat · ${String(t.summary.chat_id || '')}` : t.kind}
+                      </p>
                     </div>
                     <StatusBadge tone={t.summary.has_credentials ? 'success' : 'warning'}>
                       {t.summary.has_credentials ? 'Ready' : 'Setup'}
@@ -844,11 +910,84 @@ export default function StoragePage() {
             onChange={setKind}
             options={[
               { value: 'explorer', label: 'File Explorer Folders' },
+              { value: 'telegram', label: 'Telegram Chat' },
               { value: 'gdrive', label: 'Google Drive' },
               { value: 'onedrive_graph', label: 'OneDrive Cloud' },
               { value: 'supabase', label: 'Supabase' },
             ]}
           />
+
+          {kind === 'telegram' && (
+            <div className="space-y-3 p-4 rounded-[20px] bg-white/60 border border-slate-900/5">
+              <p className="text-xs text-slate-600">
+                Store lossless photos/files inside a Telegram Group, Channel, or Forum Topic (add your bot as admin). Create one storage target per chat.
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  required={!editingId}
+                  value={tgBotToken}
+                  onChange={(e) => setTgBotToken(e.target.value)}
+                  placeholder="Bot Token from @BotFather"
+                  className="ios-input flex-1 h-10 px-3.5 rounded-[14px] text-xs font-mono-code"
+                />
+                <PillButton
+                  variant="secondary"
+                  onClick={detectTelegramChats}
+                  disabled={detectingTg}
+                  className="!h-10 text-xs shrink-0"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>{detectingTg ? 'Scanning...' : 'Detect Chats'}</span>
+                </PillButton>
+              </div>
+              {tgDetectedChats.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {tgDetectedChats.map((c) => (
+                    <button
+                      key={c.chat_id}
+                      type="button"
+                      onClick={() => {
+                        setTgChatId(c.chat_id);
+                        if (!name.trim()) setName(`Telegram · ${c.title}`);
+                      }}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer ${
+                        tgChatId === c.chat_id
+                          ? 'bg-[#007AFF] text-white border-[#007AFF]'
+                          : 'bg-white/85 text-[#0B1220] border-slate-900/10'
+                      }`}
+                    >
+                      {c.title} ({c.chat_id})
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  value={tgChatId}
+                  onChange={(e) => setTgChatId(e.target.value)}
+                  placeholder="Chat ID (-100... or @channel)"
+                  className="ios-input h-10 px-3.5 rounded-[14px] text-xs font-mono-code"
+                />
+                <input
+                  type="text"
+                  value={tgTopicThreadId}
+                  onChange={(e) => setTgTopicThreadId(e.target.value)}
+                  placeholder="Topic Thread ID (optional)"
+                  className="ios-input h-10 px-3.5 rounded-[14px] text-xs font-mono-code"
+                />
+              </div>
+              <input
+                type="text"
+                value={tgApiBaseUrl}
+                onChange={(e) => setTgApiBaseUrl(e.target.value)}
+                placeholder="Custom Bot API URL (optional, default https://api.telegram.org)"
+                className="ios-input w-full h-10 px-3.5 rounded-[14px] text-xs font-mono-code"
+              />
+            </div>
+          )}
 
           {kind === 'explorer' && (
             <div className="p-5 rounded-[20px] bg-white/60 border border-slate-900/5 text-center space-y-3">
