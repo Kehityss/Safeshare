@@ -9,8 +9,6 @@ import {
   ExternalLink,
   FolderCog,
   FolderPlus,
-  HardDrive,
-  Lock,
   MoreVertical,
   Pause,
   Play,
@@ -19,7 +17,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import { GlassCard, GlassModal, IconPillButton, PillButton, StatusBadge } from '@/components/GlassUI';
+import { GlassCard, GlassModal, IconPillButton, PillButton } from '@/components/GlassUI';
 import { ShareFolderModal } from '@/components/ShareFolderModal';
 import { apiFetch, formatBytes } from '@/lib/client-utils';
 
@@ -179,9 +177,6 @@ export default function AdminEventsPage() {
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0 relative">
-                      <StatusBadge tone={ev.is_active ? 'success' : 'warning'}>
-                        {ev.is_active ? 'Live' : 'Paused'}
-                      </StatusBadge>
                       <button
                         type="button"
                         aria-label="Folder options"
@@ -220,17 +215,6 @@ export default function AdminEventsPage() {
                           >
                             <FolderCog className="w-4 h-4 text-slate-600" />
                             <span>Select Storage Folder</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMenuOpenId(null);
-                              copyLink(ev.id, driveLink);
-                            }}
-                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
-                          >
-                            <Copy className="w-4 h-4 text-slate-600" />
-                            <span>Copy Folder Share Link</span>
                           </button>
                           <a
                             href={`/api/admin/events/${ev.id}/zip?scope=approved`}
@@ -288,25 +272,6 @@ export default function AdminEventsPage() {
                       <span className="text-[11px] font-medium text-slate-500 block">Size</span>
                       <span className="font-bold text-base tabular-nums">{formatBytes(ev.stats.total_bytes)}</span>
                     </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <StatusBadge tone="blue">
-                      <HardDrive className="w-3 h-3" />
-                      {ev.resolved_storage ? ev.resolved_storage.name : 'Supabase'}
-                    </StatusBadge>
-                    <StatusBadge tone={ev.share_mode === 'upload_only' ? 'neutral' : 'success'}>
-                      {ev.share_mode === 'editor'
-                        ? 'Read & Write'
-                        : ev.share_mode === 'viewer'
-                          ? 'View'
-                          : 'Drop-only'}
-                    </StatusBadge>
-                    {ev.has_access_code && (
-                      <StatusBadge tone="neutral">
-                        <Lock className="w-3 h-3" /> PIN
-                      </StatusBadge>
-                    )}
                   </div>
                 </div>
 

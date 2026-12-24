@@ -7,8 +7,6 @@ import {
   ExternalLink,
   FolderCog,
   FolderPlus,
-  HardDrive,
-  Lock,
   MoreVertical,
   Pause,
   Play,
@@ -17,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AdminEvent, StorageTarget, apiFetch, formatBytes } from '../lib/api';
-import { GlassCard, GlassModal, IconPillButton, PillButton, StatusBadge } from '../components/GlassUI';
+import { GlassCard, GlassModal, IconPillButton, PillButton } from '../components/GlassUI';
 
 export default function EventsPage() {
   const [events, setEvents] = useState<AdminEvent[]>([]);
@@ -179,9 +177,6 @@ export default function EventsPage() {
                       </Link>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0 relative">
-                      <StatusBadge tone={ev.is_active ? 'success' : 'warning'}>
-                        {ev.is_active ? 'Live' : 'Paused'}
-                      </StatusBadge>
                       <button
                         type="button"
                         aria-label="Folder options"
@@ -277,21 +272,6 @@ export default function EventsPage() {
                       <span className="text-[11px] font-medium text-slate-500 block">Size</span>
                       <span className="font-bold text-base tabular-nums">{formatBytes(ev.stats.total_bytes)}</span>
                     </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <StatusBadge tone="blue">
-                      <HardDrive className="w-3 h-3" />
-                      {ev.resolved_storage ? ev.resolved_storage.name : 'Local'}
-                    </StatusBadge>
-                    {ev.has_access_code && (
-                      <StatusBadge tone="neutral">
-                        <Lock className="w-3 h-3" /> PIN
-                      </StatusBadge>
-                    )}
-                    {ev.stats.pending_media > 0 && (
-                      <StatusBadge tone="warning">{ev.stats.pending_media} pending</StatusBadge>
-                    )}
                   </div>
                 </div>
 
