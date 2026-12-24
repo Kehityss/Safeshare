@@ -8,7 +8,9 @@ import {
   CheckCircle2,
   Code2,
   Download,
+  FolderOpen,
   Heart,
+  RefreshCw,
   ShieldAlert,
   Trash2,
   Tv,
@@ -17,6 +19,12 @@ import {
 } from 'lucide-react';
 import { GlassCard, GlassModal, IconPillButton, PillButton, SegmentedControl, StatusBadge } from '@/components/GlassUI';
 import { apiFetch, formatBytes } from '@/lib/client-utils';
+import {
+  SavedExplorerFolder,
+  listExplorerFolders,
+  pickAndSaveExplorerFolder,
+  syncMediaListToExplorerFolder,
+} from '@/lib/explorer-sync';
 
 interface MediaItem {
   id: string;
@@ -38,6 +46,7 @@ interface AdminEvent {
   id: string;
   name: string;
   slug: string;
+  folder_name: string;
   wall_token: string;
   stats: { total_media: number; pending_media: number; total_bytes: number };
 }
@@ -55,18 +64,25 @@ export default function EventDetailPage() {
   const [deleteRemote, setDeleteRemote] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
 
+  const [explorerFolder, setExplorerFolder] = useState<SavedExplorerFolder | null>(null);
+  const [syncingExplorer, setSyncingExplorer] = useState(false);
+  const [autoSync, setAutoSync] = useState(false);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
+
   const loadData = async () => {
     if (!id) return;
     setLoading(true);
     try {
       const statusParam = filter === 'favorites' ? 'approved' : filter;
       const favParam = filter === 'favorites' ? 'true' : 'false';
-      const [evRes, mediaRes] = await Promise.all([
+      const [evRes, mediaRes, folders] = await Promise.all([
         apiFetch<{ event: AdminEvent }>(`/api/admin/events/${id}`),
         apiFetch<{ items: MediaItem[] }>(`/api/admin/events/${id}/media?status=${statusParam}&favorites=${favParam}`),
+        listExplorerFolders().catch(() => [] as SavedExplorerFolder[]),
       ]);
       setEvent(evRes.event);
       setItems(mediaRes.items);
+      setExplorerFolder(folders[0] || null);
     } finally {
       setLoading(false);
     }
@@ -75,6 +91,43 @@ export default function EventDetailPage() {
   useEffect(() => {
     loadData();
   }, [id, filter]);
+
+  const syncToExplorer = async (folderOverride?: SavedExplorerFolder) => {
+    if (!event) return;
+    setSyncingExplorer(true);
+    setSyncNote(null);
+    try {
+      let target = folderOverride || explorerFolder;
+      if (!target) {
+        target = await pickAndSaveExplorerFolder();
+        setExplorerFolder(target);
+      }
+      const allRes = await apiFetch<{ items: MediaItem[] }>(`/api/admin/events/${event.id}/media?status=approved`);
+      const res = await syncMediaListToExplorerFolder(
+        target.handle,
+        event.folder_name || event.name,
+        allRes.items,
+        (done, total, skipped) => {
+          setSyncNote(`Syncing into ${target!.name}\\${event.folder_name}: ${done + skipped}/${total}`);
+        },
+      );
+      setSyncNote(`Saved ${res.written} new (${res.skipped} already in ${target.name}\\${event.folder_name})`);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setSyncNote(err instanceof Error ? err.message : 'Folder sync failed');
+      }
+    } finally {
+      setSyncingExplorer(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!autoSync || !explorerFolder || !event) return;
+    const t = setInterval(() => {
+      if (!syncingExplorer) syncToExplorer(explorerFolder);
+    }, 10000);
+    return () => clearInterval(t);
+  }, [autoSync, explorerFolder, event, syncingExplorer]);
 
   const approve = async (mid: string) => {
     await apiFetch(`/api/admin/media/${mid}/approve`, { method: 'POST' });
@@ -115,12 +168,35 @@ export default function EventDetailPage() {
           <h1 className="text-2xl font-bold tracking-[-0.025em]">{event.name}</h1>
           <p className="text-xs text-slate-500 tabular-nums">
             {event.stats.total_media} items · {formatBytes(event.stats.total_bytes)}
+            {syncNote ? ` · ${syncNote}` : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <IconPillButton title="Zoho Embed" onClick={() => setEmbedOpen(true)}>
             <Code2 className="w-4 h-4" />
           </IconPillButton>
+          <PillButton
+            variant="secondary"
+            onClick={() => syncToExplorer()}
+            disabled={syncingExplorer}
+            className="!h-10 text-xs"
+          >
+            {syncingExplorer ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FolderOpen className="w-4 h-4 text-[#007AFF]" />}
+            <span>{explorerFolder ? `Sync to ${explorerFolder.name}` : 'Save to Explorer Folder'}</span>
+          </PillButton>
+          {explorerFolder && (
+            <button
+              type="button"
+              onClick={() => setAutoSync((v) => !v)}
+              className={`h-10 px-3.5 rounded-full text-xs font-semibold border cursor-pointer ${
+                autoSync
+                  ? 'bg-emerald-500/15 border-emerald-500/25 text-emerald-800'
+                  : 'bg-white/80 border-slate-900/8 text-slate-600'
+              }`}
+            >
+              {autoSync ? 'Auto-Sync ON' : 'Auto-Sync'}
+            </button>
+          )}
           <a href={`/wall/${event.slug}?token=${event.wall_token}`} target="_blank" rel="noreferrer">
             <PillButton variant="secondary" className="!h-10 text-xs">
               <Tv className="w-4 h-4" /> Wall
