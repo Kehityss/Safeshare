@@ -214,10 +214,10 @@ export default function StoragePage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold tracking-[-0.015em]">
-              File Explorer / OneDrive Sync Folders
+              File Explorer Folders
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Pick any existing folder (like your OneDrive folder) directly from Windows File Explorer. Nothing is removed from your folder.
+              Pick any existing folder directly from File Explorer.
             </p>
           </div>
           <PillButton
