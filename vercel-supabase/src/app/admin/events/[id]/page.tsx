@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Heart,
   RefreshCw,
+  Share2,
   ShieldAlert,
   Trash2,
   Tv,
@@ -18,6 +19,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { GlassCard, GlassModal, IconPillButton, PillButton, SegmentedControl, StatusBadge } from '@/components/GlassUI';
+import { ShareFolderModal } from '@/components/ShareFolderModal';
 import { apiFetch, formatBytes } from '@/lib/client-utils';
 import {
   SavedExplorerFolder,
@@ -63,6 +65,8 @@ export default function EventDetailPage() {
   const [deleteTarget, setDeleteTarget] = useState<MediaItem | null>(null);
   const [deleteRemote, setDeleteRemote] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [targets, setTargets] = useState<{ id: string; name: string; kind: string }[]>([]);
 
   const [explorerFolder, setExplorerFolder] = useState<SavedExplorerFolder | null>(null);
   const [syncingExplorer, setSyncingExplorer] = useState(false);
@@ -75,14 +79,16 @@ export default function EventDetailPage() {
     try {
       const statusParam = filter === 'favorites' ? 'approved' : filter;
       const favParam = filter === 'favorites' ? 'true' : 'false';
-      const [evRes, mediaRes, folders] = await Promise.all([
+      const [evRes, mediaRes, folders, stRes] = await Promise.all([
         apiFetch<{ event: AdminEvent }>(`/api/admin/events/${id}`),
         apiFetch<{ items: MediaItem[] }>(`/api/admin/events/${id}/media?status=${statusParam}&favorites=${favParam}`),
         listExplorerFolders().catch(() => [] as SavedExplorerFolder[]),
+        apiFetch<{ targets: { id: string; name: string; kind: string }[] }>('/api/admin/storage'),
       ]);
       setEvent(evRes.event);
       setItems(mediaRes.items);
       setExplorerFolder(folders[0] || null);
+      setTargets(stRes.targets);
     } finally {
       setLoading(false);
     }
@@ -172,6 +178,9 @@ export default function EventDetailPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <IconPillButton title="Share & Access" onClick={() => setShareOpen(true)}>
+            <Share2 className="w-4 h-4 text-[#007AFF]" />
+          </IconPillButton>
           <IconPillButton title="Zoho Embed" onClick={() => setEmbedOpen(true)}>
             <Code2 className="w-4 h-4" />
           </IconPillButton>
@@ -300,6 +309,15 @@ export default function EventDetailPage() {
           </div>
         )}
       </GlassModal>
+
+      <ShareFolderModal
+        eventId={event.id}
+        eventName={event.name}
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        targets={targets}
+        onUpdated={loadData}
+      />
 
       <GlassModal open={embedOpen} title="Zoho Creator Embed" onClose={() => setEmbedOpen(false)}>
         <pre className="p-4 rounded-[16px] bg-slate-950 text-slate-100 text-xs font-mono-code overflow-x-auto">

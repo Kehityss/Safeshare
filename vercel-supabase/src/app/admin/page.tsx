@@ -7,14 +7,20 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FolderCog,
   FolderPlus,
   HardDrive,
   Lock,
+  MoreVertical,
+  Pause,
+  Play,
   QrCode,
+  Share2,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import { GlassCard, GlassModal, IconPillButton, PillButton, StatusBadge } from '@/components/GlassUI';
+import { ShareFolderModal } from '@/components/ShareFolderModal';
 import { apiFetch, formatBytes } from '@/lib/client-utils';
 
 interface AdminEvent {
@@ -23,6 +29,10 @@ interface AdminEvent {
   slug: string;
   folder_name: string;
   has_access_code: boolean;
+  share_mode: 'upload_only' | 'viewer' | 'editor';
+  allow_download: boolean;
+  share_token: string | null;
+  drive_share_url: string;
   resolved_storage: { id: string; name: string; kind: string } | null;
   accent_color: string;
   is_active: boolean;
@@ -41,6 +51,8 @@ export default function AdminEventsPage() {
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
   const [qrEvent, setQrEvent] = useState<AdminEvent | null>(null);
+  const [shareEvent, setShareEvent] = useState<AdminEvent | null>(null);
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [name, setName] = useState('');
@@ -70,6 +82,12 @@ export default function AdminEventsPage() {
   useEffect(() => {
     loadAll();
   }, []);
+
+  useEffect(() => {
+    const close = () => setMenuOpenId(null);
+    if (menuOpenId) window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [menuOpenId]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -148,21 +166,117 @@ export default function AdminEventsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {events.map((ev) => {
             const guestLink = `${window.location.origin}/e/${ev.slug}`;
+            const driveLink = ev.share_token ? `${window.location.origin}/s/${ev.share_token}` : guestLink;
             return (
-              <GlassCard key={ev.id} className="p-5 flex flex-col justify-between gap-5">
+              <GlassCard key={ev.id} className="p-5 flex flex-col justify-between gap-5 relative">
                 <div className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: ev.accent_color || '#007AFF' }} />
                       <Link href={`/admin/events/${ev.id}`} className="text-lg font-semibold tracking-[-0.02em] hover:text-[#007AFF] truncate">
                         {ev.name}
                       </Link>
                     </div>
-                    <button type="button" onClick={() => toggleActive(ev)} className="cursor-pointer shrink-0">
+
+                    <div className="flex items-center gap-1.5 shrink-0 relative">
                       <StatusBadge tone={ev.is_active ? 'success' : 'warning'}>
                         {ev.is_active ? 'Live' : 'Paused'}
                       </StatusBadge>
-                    </button>
+                      <button
+                        type="button"
+                        aria-label="Folder options"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenuOpenId((prev) => (prev === ev.id ? null : ev.id));
+                        }}
+                        className="w-8 h-8 rounded-full hover:bg-slate-900/6 flex items-center justify-center text-slate-600 cursor-pointer"
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+
+                      {menuOpenId === ev.id && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute right-0 top-10 z-40 w-56 ios-glass-strong rounded-[20px] p-1.5 text-xs font-medium text-[#0B1220] shadow-xl"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              setShareEvent(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <Share2 className="w-4 h-4 text-[#007AFF]" />
+                            <span>Share &amp; Access (Drive)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              setShareEvent(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <FolderCog className="w-4 h-4 text-slate-600" />
+                            <span>Select Storage Folder</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              copyLink(ev.id, driveLink);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <Copy className="w-4 h-4 text-slate-600" />
+                            <span>Copy Folder Share Link</span>
+                          </button>
+                          <a
+                            href={`/api/admin/events/${ev.id}/zip?scope=approved`}
+                            onClick={() => setMenuOpenId(null)}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 text-left"
+                          >
+                            <Download className="w-4 h-4 text-slate-600" />
+                            <span>Download Folder ZIP</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              setQrEvent(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <QrCode className="w-4 h-4 text-slate-600" />
+                            <span>QR Code</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              toggleActive(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            {ev.is_active ? <Pause className="w-4 h-4 text-amber-600" /> : <Play className="w-4 h-4 text-emerald-600" />}
+                            <span>{ev.is_active ? 'Pause Uploads' : 'Resume Uploads'}</span>
+                          </button>
+                          <div className="my-1 h-px bg-slate-900/8" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              deleteEvent(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-rose-500/10 text-rose-600 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                            <span>Delete Folder</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-[18px] bg-white/60 border border-slate-900/5">
@@ -181,13 +295,17 @@ export default function AdminEventsPage() {
                       <HardDrive className="w-3 h-3" />
                       {ev.resolved_storage ? ev.resolved_storage.name : 'Supabase'}
                     </StatusBadge>
+                    <StatusBadge tone={ev.share_mode === 'upload_only' ? 'neutral' : 'success'}>
+                      {ev.share_mode === 'editor'
+                        ? 'Read & Write'
+                        : ev.share_mode === 'viewer'
+                          ? 'View'
+                          : 'Drop-only'}
+                    </StatusBadge>
                     {ev.has_access_code && (
                       <StatusBadge tone="neutral">
                         <Lock className="w-3 h-3" /> PIN
                       </StatusBadge>
-                    )}
-                    {ev.stats.pending_media > 0 && (
-                      <StatusBadge tone="warning">{ev.stats.pending_media} pending</StatusBadge>
                     )}
                   </div>
                 </div>
@@ -200,38 +318,42 @@ export default function AdminEventsPage() {
                       className="ios-pill-btn flex-1 h-10 px-3.5 rounded-full bg-white/82 hover:bg-white border border-slate-900/8 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       {copiedId === ev.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedId === ev.id ? 'Copied' : 'Copy Link'}</span>
+                      <span>{copiedId === ev.id ? 'Copied' : 'Copy Drop Link'}</span>
                     </button>
-                    <IconPillButton title="QR Code" onClick={() => setQrEvent(ev)}>
-                      <QrCode className="w-4 h-4" />
+                    <IconPillButton title="Share & Access" onClick={() => setShareEvent(ev)}>
+                      <Share2 className="w-4 h-4 text-[#007AFF]" />
                     </IconPillButton>
                     <a
-                      href={guestLink}
+                      href={driveLink}
                       target="_blank"
                       rel="noreferrer"
-                      title="Open Drop Page"
+                      title="Open Folder Link"
                       className="ios-pill-btn w-10 h-10 rounded-full bg-white/82 hover:bg-white border border-slate-900/8 flex items-center justify-center text-slate-700"
                     >
                       <ExternalLink className="w-4 h-4" />
                     </a>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Link href={`/admin/events/${ev.id}`} className="flex-1">
-                      <PillButton className="w-full !h-10 text-xs">
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span>Open Folder</span>
-                      </PillButton>
-                    </Link>
-                    <IconPillButton title="Delete" tone="danger" onClick={() => deleteEvent(ev)}>
-                      <Trash2 className="w-4 h-4" />
-                    </IconPillButton>
-                  </div>
+                  <Link href={`/admin/events/${ev.id}`} className="block">
+                    <PillButton className="w-full !h-10 text-xs">
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>Open Folder</span>
+                    </PillButton>
+                  </Link>
                 </div>
               </GlassCard>
             );
           })}
         </div>
       )}
+
+      <ShareFolderModal
+        eventId={shareEvent?.id || null}
+        eventName={shareEvent?.name || ''}
+        open={!!shareEvent}
+        onClose={() => setShareEvent(null)}
+        targets={targets}
+        onUpdated={loadAll}
+      />
 
       <GlassModal open={createOpen} title="New Event Folder" onClose={() => setCreateOpen(false)}>
         <form onSubmit={handleCreate} className="space-y-4">

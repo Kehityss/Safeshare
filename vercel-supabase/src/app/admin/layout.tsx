@@ -3,8 +3,9 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { FolderHeart, HardDrive, LogOut, ShieldCheck } from 'lucide-react';
+import { FolderHeart, HardDrive, LogOut } from 'lucide-react';
 import { GlassCard } from '@/components/GlassUI';
+import { SafeshareLogo } from '@/components/SafeshareLogo';
 import { apiFetch } from '@/lib/client-utils';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -39,7 +40,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   ];
 
   const handleLogout = async () => {
-    await apiFetch('/api/admin/logout', { method: 'POST' });
+    await Promise.all([
+      apiFetch('/api/admin/logout', { method: 'POST' }).catch(() => {}),
+      fetch('/api/auth/session', { method: 'DELETE', credentials: 'include' }).catch(() => {}),
+    ]);
     router.push('/admin/login');
   };
 
@@ -48,9 +52,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       <header className="sticky top-0 z-30 px-4 pt-3 pb-2">
         <div className="max-w-6xl mx-auto ios-glass-strong rounded-full px-3 sm:px-4 h-14 flex items-center justify-between gap-4">
           <Link href="/admin" className="flex items-center gap-2.5 pl-1">
-            <div className="w-9 h-9 rounded-full bg-[#007AFF] text-white flex items-center justify-center shadow-sm">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
+            <SafeshareLogo size={34} />
             <span className="font-bold text-base tracking-[-0.02em]">Safeshare</span>
           </Link>
 

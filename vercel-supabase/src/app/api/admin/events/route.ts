@@ -30,7 +30,11 @@ export async function GET(req: NextRequest) {
       resolved_storage: resolved
         ? { id: resolved.id, name: resolved.name, kind: resolved.kind }
         : null,
+      share_mode: ev.share_mode || 'upload_only',
+      allow_download: ev.allow_download ?? true,
+      share_token: ev.share_token,
       share_url: `${baseUrl}/e/${ev.slug}`,
+      drive_share_url: ev.share_token ? `${baseUrl}/s/${ev.share_token}` : `${baseUrl}/e/${ev.slug}`,
       wall_url: `${baseUrl}/wall/${ev.slug}?token=${ev.wall_token}`,
       stats: {
         total_media: evMedia.length,
@@ -83,6 +87,9 @@ export async function POST(req: NextRequest) {
     max_file_size_mb: Math.min(2048, Math.max(1, body.max_file_size_mb || 100)),
     keep_supabase_cache: body.keep_local_cache ?? true,
     wall_token: crypto.randomBytes(16).toString('hex'),
+    share_token: crypto.randomBytes(12).toString('hex'),
+    share_mode: 'upload_only',
+    allow_download: true,
     accent_color: body.accent_color || '#007AFF',
     is_active: true,
   };

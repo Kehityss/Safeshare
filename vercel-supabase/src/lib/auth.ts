@@ -3,6 +3,16 @@ import { NextRequest } from 'next/server';
 import { verifyToken } from './crypto';
 
 export const ADMIN_COOKIE = 'safeshare_admin';
+export const USER_COOKIE = 'safeshare_user';
+
+export function isAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const list = (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return list.includes(email.trim().toLowerCase());
+}
 
 export async function isAdminRequest(req?: NextRequest): Promise<boolean> {
   if (req) {
@@ -19,6 +29,14 @@ export async function isAdminRequest(req?: NextRequest): Promise<boolean> {
   const jar = await cookies();
   const token = jar.get(ADMIN_COOKIE)?.value;
   return Boolean(token && verifyToken(token)?.startsWith('admin:'));
+}
+
+export function getUserEmailFromRequest(req: NextRequest): string | null {
+  const cookieVal = req.cookies.get(USER_COOKIE)?.value;
+  if (!cookieVal) return null;
+  const sub = verifyToken(cookieVal);
+  if (!sub?.startsWith('user:')) return null;
+  return sub.slice('user:'.length) || null;
 }
 
 export function verifyGuestEventToken(req: NextRequest, slug: string): boolean {

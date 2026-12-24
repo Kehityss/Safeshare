@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Lock, Shield } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { GlassCard, PillButton } from '../components/GlassUI';
+import { SafeshareLogo } from '../components/SafeshareLogo';
 
 export default function AdminLogin() {
   const navigate = useNavigate();
@@ -32,8 +33,8 @@ export default function AdminLogin() {
     <div className="min-h-screen flex items-center justify-center p-4">
       <GlassCard strong className="w-full max-w-sm p-7 space-y-6">
         <div className="text-center space-y-2.5">
-          <div className="w-14 h-14 rounded-[18px] bg-[#007AFF] text-white flex items-center justify-center mx-auto shadow-lg shadow-[#007AFF]/30">
-            <Shield className="w-7 h-7" />
+          <div className="flex justify-center">
+            <SafeshareLogo size={54} />
           </div>
           <h1 className="text-2xl font-bold tracking-[-0.025em]">Safeshare</h1>
         </div>

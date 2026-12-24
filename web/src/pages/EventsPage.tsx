@@ -5,9 +5,13 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FolderCog,
   FolderPlus,
   HardDrive,
   Lock,
+  MoreVertical,
+  Pause,
+  Play,
   QrCode,
   SlidersHorizontal,
   Trash2,
@@ -22,6 +26,8 @@ export default function EventsPage() {
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [qrEvent, setQrEvent] = useState<AdminEvent | null>(null);
+  const [folderTargetEvent, setFolderTargetEvent] = useState<AdminEvent | null>(null);
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [name, setName] = useState('');
@@ -55,6 +61,24 @@ export default function EventsPage() {
   useEffect(() => {
     loadAll();
   }, []);
+
+  useEffect(() => {
+    const close = () => setMenuOpenId(null);
+    if (menuOpenId) window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [menuOpenId]);
+
+  const changeStorageTarget = async (evId: string, targetId: string) => {
+    await apiFetch(`/api/admin/events/${evId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        storage_target_id: targetId || null,
+        clear_storage_target: !targetId,
+      }),
+    });
+    setFolderTargetEvent(null);
+    await loadAll();
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,11 +178,94 @@ export default function EventsPage() {
                         {ev.name}
                       </Link>
                     </div>
-                    <button type="button" onClick={() => toggleActive(ev)} className="cursor-pointer shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0 relative">
                       <StatusBadge tone={ev.is_active ? 'success' : 'warning'}>
                         {ev.is_active ? 'Live' : 'Paused'}
                       </StatusBadge>
-                    </button>
+                      <button
+                        type="button"
+                        aria-label="Folder options"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenuOpenId((prev) => (prev === ev.id ? null : ev.id));
+                        }}
+                        className="w-8 h-8 rounded-full hover:bg-slate-900/6 flex items-center justify-center text-slate-600 cursor-pointer"
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+
+                      {menuOpenId === ev.id && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute right-0 top-10 z-40 w-52 ios-glass-strong rounded-[20px] p-1.5 text-xs font-medium text-[#0B1220] shadow-xl"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              setFolderTargetEvent(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <FolderCog className="w-4 h-4 text-[#007AFF]" />
+                            <span>Select Storage Folder</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              copyLink(ev.id, guestLink);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <Copy className="w-4 h-4 text-slate-600" />
+                            <span>Copy Guest Link</span>
+                          </button>
+                          <a
+                            href={`/api/admin/events/${ev.id}/zip?scope=approved`}
+                            onClick={() => setMenuOpenId(null)}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 text-left"
+                          >
+                            <Download className="w-4 h-4 text-slate-600" />
+                            <span>Download ZIP</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              setQrEvent(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <QrCode className="w-4 h-4 text-slate-600" />
+                            <span>QR Code</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              toggleActive(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            {ev.is_active ? <Pause className="w-4 h-4 text-amber-600" /> : <Play className="w-4 h-4 text-emerald-600" />}
+                            <span>{ev.is_active ? 'Pause Uploads' : 'Resume Uploads'}</span>
+                          </button>
+                          <div className="my-1 h-px bg-slate-900/8" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              handleDeleteEvent(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-rose-500/10 text-rose-600 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                            <span>Delete Folder</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-[18px] bg-white/60 border border-slate-900/5">
@@ -331,6 +438,30 @@ export default function EventsPage() {
             <PillButton type="submit" disabled={creating}>{creating ? 'Creating...' : 'Create'}</PillButton>
           </div>
         </form>
+      </GlassModal>
+
+      <GlassModal
+        open={!!folderTargetEvent}
+        title={folderTargetEvent ? `Storage Folder — ${folderTargetEvent.name}` : ''}
+        onClose={() => setFolderTargetEvent(null)}
+        maxWidth="max-w-md"
+      >
+        {folderTargetEvent && (
+          <div className="space-y-3">
+            <select
+              defaultValue={folderTargetEvent.storage_target_id || ''}
+              onChange={(e) => changeStorageTarget(folderTargetEvent.id, e.target.value)}
+              className="ios-input w-full h-11 px-3.5 rounded-[14px] text-sm"
+            >
+              <option value="">Default Storage Target</option>
+              {targets.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} ({t.kind})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </GlassModal>
 
       <GlassModal

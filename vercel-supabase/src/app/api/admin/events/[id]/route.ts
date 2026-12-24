@@ -47,7 +47,11 @@ export async function GET(
       access_code_hash: undefined,
       keep_local_cache: ev.keep_supabase_cache,
       resolved_storage: resolvedStorage,
+      share_mode: ev.share_mode || 'upload_only',
+      allow_download: ev.allow_download ?? true,
+      share_token: ev.share_token,
       share_url: `${baseUrl}/e/${ev.slug}`,
+      drive_share_url: ev.share_token ? `${baseUrl}/s/${ev.share_token}` : `${baseUrl}/e/${ev.slug}`,
       wall_url: `${baseUrl}/wall/${ev.slug}?token=${ev.wall_token}`,
       stats: {
         total_media: rows.length,
@@ -74,6 +78,14 @@ export async function PATCH(
     patch.remote_folder_id = null;
   }
   if (typeof body.is_active === 'boolean') patch.is_active = body.is_active;
+  if (typeof body.share_mode === 'string' && ['upload_only', 'viewer', 'editor'].includes(body.share_mode)) {
+    patch.share_mode = body.share_mode;
+  }
+  if (typeof body.allow_download === 'boolean') patch.allow_download = body.allow_download;
+  if (body.storage_target_id !== undefined) {
+    patch.storage_target_id = body.storage_target_id || null;
+    patch.remote_folder_id = null;
+  }
   if (typeof body.access_code === 'string' && body.access_code.trim()) {
     patch.access_code_hash = hashPin(body.access_code.trim());
   }
