@@ -1,0 +1,13 @@
+services:
+  safeshare:
+    build: .
+    container_name: safeshare
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+      # Optional: mount your synced OneDrive or NAS folder directly
+      # - /path/to/OneDrive:/onedrive

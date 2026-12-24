@@ -1,0 +1,19 @@
+# Build artifacts
+/target/
+/web/node_modules/
+/web/dist/
+
+# Runtime data & secrets
+/data/
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.local
+*.key
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
