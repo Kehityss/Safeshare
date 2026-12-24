@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Check,
-  Code2,
   Copy,
   Download,
   ExternalLink,
@@ -14,23 +13,19 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AdminEvent, StorageTarget, apiFetch, formatBytes } from '../lib/api';
-import { GlassCard, GlassModal, PillButton, StatusBadge } from '../components/GlassUI';
+import { GlassCard, GlassModal, IconPillButton, PillButton, StatusBadge } from '../components/GlassUI';
 
 export default function EventsPage() {
   const [events, setEvents] = useState<AdminEvent[]>([]);
   const [targets, setTargets] = useState<StorageTarget[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
   const [createOpen, setCreateOpen] = useState(false);
   const [qrEvent, setQrEvent] = useState<AdminEvent | null>(null);
-  const [zohoEvent, setZohoEvent] = useState<AdminEvent | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Create form state
   const [name, setName] = useState('');
   const [folderName, setFolderName] = useState('');
-  const [description, setDescription] = useState('');
   const [storageTargetId, setStorageTargetId] = useState('');
   const [accessCode, setAccessCode] = useState('');
   const [moderationMode, setModerationMode] = useState<'auto_approve' | 'require_approval'>('auto_approve');
@@ -70,7 +65,6 @@ export default function EventsPage() {
         body: JSON.stringify({
           name,
           folder_name: folderName || name,
-          description,
           storage_target_id: storageTargetId || null,
           access_code: accessCode || null,
           moderation_mode: moderationMode,
@@ -83,7 +77,6 @@ export default function EventsPage() {
       setCreateOpen(false);
       setName('');
       setFolderName('');
-      setDescription('');
       setAccessCode('');
       await loadAll();
     } catch (err) {
@@ -102,9 +95,7 @@ export default function EventsPage() {
   };
 
   const handleDeleteEvent = async (ev: AdminEvent) => {
-    if (!confirm(`Delete event folder "${ev.name}" from Safeshare? Files already synced to OneDrive/Google Drive stay safe unless remote deletion is chosen.`)) {
-      return;
-    }
+    if (!confirm(`Delete "${ev.name}"? Remote cloud files remain untouched.`)) return;
     await apiFetch(`/api/admin/events/${ev.id}?delete_remote=false`, { method: 'DELETE' });
     await loadAll();
   };
@@ -112,34 +103,21 @@ export default function EventsPage() {
   const copyLink = (id: string, url: string) => {
     navigator.clipboard.writeText(url);
     setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1800);
+    setTimeout(() => setCopiedId(null), 1600);
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Event Folders</h1>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Create an event folder, pick OneDrive or Google Drive, and share a blind guest upload link.
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <Link to="/admin/storage">
-            <PillButton variant="secondary">
-              <HardDrive className="w-4 h-4" />
-              <span>Configure Storage ({targets.length})</span>
-            </PillButton>
-          </Link>
-          <PillButton onClick={() => setCreateOpen(true)}>
-            <FolderPlus className="w-4 h-4" />
-            <span>New Event Folder</span>
-          </PillButton>
-        </div>
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.03em]">Event Folders</h1>
+        <PillButton onClick={() => setCreateOpen(true)}>
+          <FolderPlus className="w-4 h-4" />
+          <span>New Folder</span>
+        </PillButton>
       </div>
 
       {error && (
-        <GlassCard className="p-4 border-rose-500/30 text-sm text-rose-700">{error}</GlassCard>
+        <GlassCard className="p-4 text-sm text-rose-700">{error}</GlassCard>
       )}
 
       {loading ? (
@@ -149,124 +127,95 @@ export default function EventsPage() {
           ))}
         </div>
       ) : events.length === 0 ? (
-        <GlassCard className="p-10 text-center space-y-3">
-          <FolderPlus className="w-11 h-11 text-[#007AFF] mx-auto" />
-          <h2 className="text-lg font-semibold">No Event Folders Yet</h2>
-          <p className="text-sm text-slate-600 max-w-md mx-auto">
-            Create your first event folder to generate a private QR code and link where guests can upload directly into your OneDrive, Google Drive, or local folder.
-          </p>
-          <PillButton onClick={() => setCreateOpen(true)}>Create First Event Folder</PillButton>
+        <GlassCard className="p-12 text-center space-y-4">
+          <div className="w-14 h-14 rounded-[18px] bg-[#007AFF]/10 text-[#007AFF] flex items-center justify-center mx-auto">
+            <FolderPlus className="w-7 h-7" />
+          </div>
+          <h2 className="text-lg font-semibold tracking-[-0.02em]">No Event Folders</h2>
+          <PillButton onClick={() => setCreateOpen(true)}>Create Event Folder</PillButton>
         </GlassCard>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {events.map((ev) => {
             const guestLink = `${window.location.origin}/e/${ev.slug}`;
             return (
-              <GlassCard key={ev.id} className="p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="w-3 h-3 rounded-full shrink-0"
-                          style={{ backgroundColor: ev.accent_color }}
-                        />
-                        <Link
-                          to={`/admin/events/${ev.id}`}
-                          className="text-lg font-semibold tracking-tight text-[#0F172A] hover:text-[#007AFF] truncate"
-                        >
-                          {ev.name}
-                        </Link>
-                      </div>
-                      <p className="text-xs font-mono-code text-slate-500 mt-0.5 truncate">
-                        Folder: /{ev.folder_name}
-                      </p>
+              <GlassCard key={ev.id} className="p-5 flex flex-col justify-between gap-5">
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-3 h-3 rounded-full shrink-0"
+                        style={{ backgroundColor: ev.accent_color }}
+                      />
+                      <Link
+                        to={`/admin/events/${ev.id}`}
+                        className="text-lg font-semibold tracking-[-0.02em] text-[#0B1220] hover:text-[#007AFF] truncate"
+                      >
+                        {ev.name}
+                      </Link>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleActive(ev)}
-                      className="cursor-pointer shrink-0"
-                      title="Toggle active status"
-                    >
+                    <button type="button" onClick={() => toggleActive(ev)} className="cursor-pointer shrink-0">
                       <StatusBadge tone={ev.is_active ? 'success' : 'warning'}>
-                        {ev.is_active ? 'Active' : 'Paused'}
+                        {ev.is_active ? 'Live' : 'Paused'}
                       </StatusBadge>
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-[18px] bg-white/60 border border-slate-900/5">
+                    <div>
+                      <span className="text-[11px] font-medium text-slate-500 block">Items</span>
+                      <span className="font-bold text-base tabular-nums">{ev.stats.total_media}</span>
+                    </div>
+                    <div>
+                      <span className="text-[11px] font-medium text-slate-500 block">Size</span>
+                      <span className="font-bold text-base tabular-nums">{formatBytes(ev.stats.total_bytes)}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <StatusBadge tone="blue">
                       <HardDrive className="w-3 h-3" />
-                      {ev.resolved_storage ? ev.resolved_storage.name : 'Local Uploads'}
+                      {ev.resolved_storage ? ev.resolved_storage.name : 'Local'}
                     </StatusBadge>
                     {ev.has_access_code && (
                       <StatusBadge tone="neutral">
-                        <Lock className="w-3 h-3" />
-                        PIN Locked
+                        <Lock className="w-3 h-3" /> PIN
                       </StatusBadge>
                     )}
                     {ev.stats.pending_media > 0 && (
-                      <StatusBadge tone="warning">
-                        {ev.stats.pending_media} pending review
-                      </StatusBadge>
+                      <StatusBadge tone="warning">{ev.stats.pending_media} pending</StatusBadge>
                     )}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 p-3 rounded-2xl bg-white/55 border border-slate-900/5 text-xs">
-                    <div>
-                      <span className="text-slate-500 block">Uploads</span>
-                      <span className="font-semibold text-sm tabular-nums">{ev.stats.total_media}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Volume</span>
-                      <span className="font-semibold text-sm tabular-nums">
-                        {formatBytes(ev.stats.total_bytes)}
-                      </span>
-                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-2 pt-2 border-t border-slate-900/6">
-                  <div className="flex items-center gap-1.5">
+                <div className="space-y-2.5 pt-3 border-t border-slate-900/6">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => copyLink(ev.id, guestLink)}
-                      className="flex-1 min-h-[38px] px-3 rounded-full bg-white/80 hover:bg-white border border-slate-900/8 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="ios-pill-btn flex-1 h-10 px-3.5 rounded-full bg-white/82 hover:bg-white border border-slate-900/8 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       {copiedId === ev.id ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Link Copied</span>
+                          <span>Copied</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5" />
-                          <span>Copy Guest Link</span>
+                          <span>Copy Link</span>
                         </>
                       )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setQrEvent(ev)}
-                      title="QR Code"
-                      className="w-10 h-10 rounded-full bg-white/80 hover:bg-white border border-slate-900/8 flex items-center justify-center cursor-pointer"
-                    >
+                    <IconPillButton title="QR Code" onClick={() => setQrEvent(ev)}>
                       <QrCode className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setZohoEvent(ev)}
-                      title="Zoho Creator Embed"
-                      className="w-10 h-10 rounded-full bg-white/80 hover:bg-white border border-slate-900/8 flex items-center justify-center cursor-pointer"
-                    >
-                      <Code2 className="w-4 h-4" />
-                    </button>
+                    </IconPillButton>
                     <a
                       href={guestLink}
                       target="_blank"
                       rel="noreferrer"
-                      title="Open Guest Drop Page"
-                      className="w-10 h-10 rounded-full bg-white/80 hover:bg-white border border-slate-900/8 flex items-center justify-center"
+                      title="Open Drop Page"
+                      className="ios-pill-btn w-10 h-10 rounded-full bg-white/82 hover:bg-white border border-slate-900/8 flex items-center justify-center text-slate-700"
                     >
                       <ExternalLink className="w-4 h-4" />
                     </a>
@@ -274,19 +223,14 @@ export default function EventsPage() {
 
                   <div className="flex items-center gap-2">
                     <Link to={`/admin/events/${ev.id}`} className="flex-1">
-                      <PillButton variant="primary" className="w-full !min-h-[38px] !py-1.5 text-xs">
+                      <PillButton className="w-full !h-10 text-xs">
                         <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span>Manage Photos &amp; ZIP</span>
+                        <span>Open Folder</span>
                       </PillButton>
                     </Link>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteEvent(ev)}
-                      title="Delete Event"
-                      className="w-10 h-10 rounded-full hover:bg-rose-500/12 text-rose-600 flex items-center justify-center cursor-pointer"
-                    >
+                    <IconPillButton title="Delete" tone="danger" onClick={() => handleDeleteEvent(ev)}>
                       <Trash2 className="w-4 h-4" />
-                    </button>
+                    </IconPillButton>
                   </div>
                 </div>
               </GlassCard>
@@ -295,127 +239,73 @@ export default function EventsPage() {
         </div>
       )}
 
-      {/* Create Event Modal */}
-      <GlassModal open={createOpen} title="Create Event Folder" onClose={() => setCreateOpen(false)}>
+      <GlassModal open={createOpen} title="New Event Folder" onClose={() => setCreateOpen(false)}>
         <form onSubmit={handleCreate} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-500 uppercase mb-1">
-              Event Name
-            </label>
+          <input
+            type="text"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Event name (e.g. Sarah & Mark Wedding)"
+            className="ios-input w-full h-11 px-4 rounded-[14px] text-sm"
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
               type="text"
-              required
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (!folderName) setFolderName('');
-              }}
-              placeholder="e.g. Priya & Rohan Wedding"
-              className="ios-input w-full min-h-[44px] px-4 rounded-2xl text-sm"
+              value={folderName}
+              onChange={(e) => setFolderName(e.target.value)}
+              placeholder="Folder name (auto)"
+              className="ios-input h-11 px-4 rounded-[14px] text-sm font-mono-code"
+            />
+            <select
+              value={storageTargetId}
+              onChange={(e) => setStorageTargetId(e.target.value)}
+              className="ios-input h-11 px-3.5 rounded-[14px] text-sm"
+            >
+              <option value="">Default Storage</option>
+              {targets.map((t) => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              value={accessCode}
+              onChange={(e) => setAccessCode(e.target.value)}
+              placeholder="Guest PIN (optional)"
+              className="ios-input h-11 px-4 rounded-[14px] text-sm"
+            />
+            <select
+              value={moderationMode}
+              onChange={(e) => setModerationMode(e.target.value as 'auto_approve' | 'require_approval')}
+              className="ios-input h-11 px-3.5 rounded-[14px] text-sm"
+            >
+              <option value="auto_approve">Instant folder sync</option>
+              <option value="require_approval">Approve before sync</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <select
+              value={duplicateMode}
+              onChange={(e) => setDuplicateMode(e.target.value as 'flag' | 'reject')}
+              className="ios-input h-11 px-3.5 rounded-[14px] text-sm"
+            >
+              <option value="flag">Flag duplicates</option>
+              <option value="reject">Skip duplicates</option>
+            </select>
+            <input
+              type="color"
+              value={accentColor}
+              onChange={(e) => setAccentColor(e.target.value)}
+              className="ios-input w-full h-11 px-2 py-1 rounded-[14px] cursor-pointer"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 uppercase mb-1">
-                Destination Folder Name
-              </label>
-              <input
-                type="text"
-                value={folderName}
-                onChange={(e) => setFolderName(e.target.value)}
-                placeholder={name || 'Auto from Event Name'}
-                className="ios-input w-full min-h-[44px] px-4 rounded-2xl text-sm font-mono-code"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 uppercase mb-1">
-                Storage Destination
-              </label>
-              <select
-                value={storageTargetId}
-                onChange={(e) => setStorageTargetId(e.target.value)}
-                className="ios-input w-full min-h-[44px] px-3 rounded-2xl text-sm"
-              >
-                <option value="">Default Storage Target</option>
-                {targets.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({t.kind})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-500 uppercase mb-1">
-              Guest Instructions (Optional)
-            </label>
-            <input
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Drop your best moments from tonight!"
-              className="ios-input w-full min-h-[44px] px-4 rounded-2xl text-sm"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 uppercase mb-1">
-                Guest PIN / Access Code (Optional)
-              </label>
-              <input
-                type="text"
-                value={accessCode}
-                onChange={(e) => setAccessCode(e.target.value)}
-                placeholder="Leave blank for open link"
-                className="ios-input w-full min-h-[44px] px-4 rounded-2xl text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 uppercase mb-1">
-                Moderation Mode
-              </label>
-              <select
-                value={moderationMode}
-                onChange={(e) => setModerationMode(e.target.value as 'auto_approve' | 'require_approval')}
-                className="ios-input w-full min-h-[44px] px-3 rounded-2xl text-sm"
-              >
-                <option value="auto_approve">Instant (Sync directly to folder)</option>
-                <option value="require_approval">Hold until Admin approves</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 uppercase mb-1">
-                Duplicate Photos
-              </label>
-              <select
-                value={duplicateMode}
-                onChange={(e) => setDuplicateMode(e.target.value as 'flag' | 'reject')}
-                className="ios-input w-full min-h-[44px] px-3 rounded-2xl text-sm"
-              >
-                <option value="flag">Flag duplicate for review</option>
-                <option value="reject">Skip duplicate automatically</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 uppercase mb-1">
-                Accent Color
-              </label>
-              <input
-                type="color"
-                value={accentColor}
-                onChange={(e) => setAccentColor(e.target.value)}
-                className="ios-input w-full h-[44px] px-2 py-1 rounded-2xl cursor-pointer"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2 pt-1 text-sm">
+          <div className="space-y-2 text-sm pt-1">
             <label className="flex items-center gap-2.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -423,7 +313,7 @@ export default function EventsPage() {
                 onChange={(e) => setAllowVideos(e.target.checked)}
                 className="w-4 h-4 accent-[#007AFF]"
               />
-              <span>Allow video uploads (MP4 / MOV / WebM)</span>
+              <span>Allow videos</span>
             </label>
             <label className="flex items-center gap-2.5 cursor-pointer">
               <input
@@ -432,76 +322,43 @@ export default function EventsPage() {
                 onChange={(e) => setKeepLocalCache(e.target.checked)}
                 className="w-4 h-4 accent-[#007AFF]"
               />
-              <span>Keep local cache copy after cloud sync (faster ZIP &amp; previews)</span>
+              <span>Keep local cache for fast ZIP</span>
             </label>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <PillButton variant="secondary" onClick={() => setCreateOpen(false)}>
-              Cancel
-            </PillButton>
-            <PillButton type="submit" disabled={creating}>
-              {creating ? 'Creating...' : 'Create Event Folder'}
-            </PillButton>
+            <PillButton variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</PillButton>
+            <PillButton type="submit" disabled={creating}>{creating ? 'Creating...' : 'Create'}</PillButton>
           </div>
         </form>
       </GlassModal>
 
-      {/* QR Code Modal */}
       <GlassModal
         open={!!qrEvent}
-        title={qrEvent ? `Share QR — ${qrEvent.name}` : ''}
+        title={qrEvent ? qrEvent.name : ''}
         onClose={() => setQrEvent(null)}
-        maxWidth="max-w-md"
+        maxWidth="max-w-sm"
       >
         {qrEvent && (
-          <div className="text-center space-y-4">
-            <div className="inline-block p-4 rounded-3xl bg-white shadow-sm border border-slate-900/8">
+          <div className="text-center space-y-5">
+            <div className="inline-block p-4 rounded-[24px] bg-white border border-slate-900/6 shadow-sm">
               <img
                 src={`/api/admin/events/${qrEvent.id}/qr?format=svg`}
-                alt="Event QR Code"
-                className="w-56 h-56 mx-auto"
+                alt="QR"
+                className="w-52 h-52 mx-auto"
               />
             </div>
-            <p className="text-xs font-mono-code text-slate-600 break-all bg-white/70 p-2.5 rounded-xl border border-slate-900/8">
-              {window.location.origin}/e/{qrEvent.slug}
-            </p>
-            <div className="flex gap-2 justify-center">
+            <div className="grid grid-cols-2 gap-2.5">
               <a href={`/api/admin/events/${qrEvent.id}/qr?format=png`} download={`${qrEvent.slug}-qr.png`}>
-                <PillButton variant="primary">
+                <PillButton className="w-full">
                   <Download className="w-4 h-4" />
-                  <span>Download PNG</span>
+                  <span>PNG</span>
                 </PillButton>
               </a>
               <a href={`/api/admin/events/${qrEvent.id}/qr?format=svg`} download={`${qrEvent.slug}-qr.svg`}>
-                <PillButton variant="secondary">SVG</PillButton>
+                <PillButton variant="secondary" className="w-full">SVG</PillButton>
               </a>
             </div>
-          </div>
-        )}
-      </GlassModal>
-
-      {/* Zoho Creator Embed Modal */}
-      <GlassModal
-        open={!!zohoEvent}
-        title="Embed in Zoho Creator"
-        onClose={() => setZohoEvent(null)}
-      >
-        {zohoEvent && (
-          <div className="space-y-4 text-sm">
-            <p className="text-slate-600">
-              Host Safeshare behind HTTPS (e.g. Cloudflare Tunnel or VPS) and add the Guest Uploader or Admin Panel to a <strong>Zoho Creator Page</strong> as an Externally Hosted Widget or HTML snippet:
-            </p>
-            <pre className="p-3.5 rounded-2xl bg-slate-900 text-slate-100 text-xs font-mono-code overflow-x-auto">
-{`<iframe
-  src="${window.location.origin}/e/${zohoEvent.slug}"
-  style="width:100%;height:760px;border:0;border-radius:20px;"
-  allow="camera; microphone"
-></iframe>`}
-            </pre>
-            <p className="text-xs text-slate-500">
-              Tip: Safeshare already sets <code className="font-mono-code">Content-Security-Policy: frame-ancestors</code> for <code className="font-mono-code">*.zoho.com</code> &amp; <code className="font-mono-code">*.zohocreator.com</code>.
-            </p>
           </div>
         )}
       </GlassModal>

@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Cloud, Database, KeyRound, PlugZap, Star, Trash2, XCircle } from 'lucide-react';
-import { GlassCard, GlassModal, PillButton, SegmentedControl, StatusBadge } from '@/components/GlassUI';
+import { CheckCircle2, Cloud, Database, HardDrive, KeyRound, PlugZap, Star, Trash2, XCircle } from 'lucide-react';
+import { GlassCard, GlassModal, IconPillButton, PillButton, SegmentedControl, StatusBadge } from '@/components/GlassUI';
 import { apiFetch } from '@/lib/client-utils';
 
 type StorageKind = 'gdrive' | 'onedrive_graph' | 'supabase';
@@ -38,7 +38,7 @@ export default function StoragePage() {
   const [odRefreshToken, setOdRefreshToken] = useState('');
   const [odRootFolderId, setOdRootFolderId] = useState('');
 
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string; details?: string } | null>(null);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -102,7 +102,7 @@ export default function StoragePage() {
   const testInline = async () => {
     setTesting(true);
     try {
-      const res = await apiFetch<{ ok: boolean; message: string; details?: string }>('/api/admin/storage/test-inline', {
+      const res = await apiFetch<{ ok: boolean; message: string }>('/api/admin/storage/test-inline', {
         method: 'POST',
         body: JSON.stringify(payload()),
       });
@@ -141,16 +141,13 @@ export default function StoragePage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Cloud Storage &amp; APIs</h1>
-          <p className="text-sm text-slate-600">Type Google Drive API credentials, connect OneDrive Graph, or use Supabase Storage.</p>
-        </div>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.03em]">Storage</h1>
         <div className="flex gap-2">
           <PillButton variant="secondary" onClick={() => openNew('onedrive_graph')}>
-            <Cloud className="w-4 h-4 text-[#007AFF]" /> OneDrive Cloud API
+            <Cloud className="w-4 h-4 text-[#007AFF]" /> OneDrive Cloud
           </PillButton>
           <PillButton onClick={() => openNew('gdrive')}>
-            <KeyRound className="w-4 h-4" /> Type Google Drive API
+            <KeyRound className="w-4 h-4" /> Google Drive API
           </PillButton>
         </div>
       </div>
@@ -158,46 +155,50 @@ export default function StoragePage() {
       {loading ? (
         <GlassCard className="p-8 text-center text-sm text-slate-500">Loading...</GlassCard>
       ) : targets.length === 0 ? (
-        <GlassCard className="p-10 text-center space-y-3">
-          <p className="font-semibold">Using Default Supabase Private Bucket</p>
-          <p className="text-sm text-slate-600">Add Google Drive API or OneDrive Graph to mirror every event folder automatically.</p>
+        <GlassCard className="p-12 text-center space-y-4">
+          <HardDrive className="w-10 h-10 text-[#007AFF] mx-auto" />
+          <h2 className="text-lg font-semibold">Default Supabase Storage</h2>
+          <div className="flex flex-wrap justify-center gap-2.5">
+            <PillButton onClick={() => openNew('gdrive')}>Connect Google Drive</PillButton>
+            <PillButton variant="secondary" onClick={() => openNew('onedrive_graph')}>Connect OneDrive</PillButton>
+          </div>
         </GlassCard>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {targets.map((t) => (
             <GlassCard key={t.id} className="p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <h3 className="text-lg font-semibold">{t.name}</h3>
+                    <h3 className="text-lg font-semibold tracking-[-0.02em] truncate">{t.name}</h3>
                     {t.is_default && <StatusBadge tone="blue"><Star className="w-3 h-3" /> Default</StatusBadge>}
                   </div>
-                  <StatusBadge tone={t.summary.has_credentials ? 'success' : 'warning'}>
-                    {t.summary.has_credentials ? 'Configured' : 'Needs Credentials'}
-                  </StatusBadge>
+                  <p className="text-xs font-mono-code text-slate-500 mt-0.5 truncate">{t.kind}</p>
                 </div>
-                <p className="text-xs font-mono-code text-slate-500">{t.kind}</p>
+                <StatusBadge tone={t.summary.has_credentials ? 'success' : 'warning'}>
+                  {t.summary.has_credentials ? 'Ready' : 'Setup'}
+                </StatusBadge>
               </div>
-              <div className="flex gap-2 pt-2 border-t border-slate-900/6">
-                <PillButton variant="secondary" onClick={() => testSaved(t.id)} className="!min-h-[38px] text-xs flex-1">
-                  <PlugZap className="w-3.5 h-3.5" /> Test Connection
+              <div className="flex gap-2 pt-3 border-t border-slate-900/6">
+                <PillButton variant="secondary" onClick={() => testSaved(t.id)} className="!h-10 text-xs flex-1">
+                  <PlugZap className="w-3.5 h-3.5" /> Test
                 </PillButton>
-                <button type="button" onClick={() => del(t.id)} className="w-10 h-10 rounded-full text-rose-600 hover:bg-rose-500/12 flex items-center justify-center cursor-pointer">
+                <IconPillButton title="Delete" tone="danger" onClick={() => del(t.id)}>
                   <Trash2 className="w-4 h-4" />
-                </button>
+                </IconPillButton>
               </div>
             </GlassCard>
           ))}
         </div>
       )}
 
-      <GlassModal open={modalOpen} title="Configure Cloud Storage" onClose={() => setModalOpen(false)} maxWidth="max-w-2xl">
+      <GlassModal open={modalOpen} title="Add Storage" onClose={() => setModalOpen(false)} maxWidth="max-w-2xl">
         <form onSubmit={save} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Target Name" className="ios-input min-h-[44px] px-4 rounded-2xl text-sm" />
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
+            <input type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" className="ios-input h-11 px-4 rounded-[14px] text-sm" />
+            <label className="flex items-center gap-2.5 text-sm cursor-pointer px-2">
               <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} className="w-4 h-4 accent-[#007AFF]" />
-              <span>Set as default</span>
+              <span>Default target</span>
             </label>
           </div>
 
@@ -205,55 +206,59 @@ export default function StoragePage() {
             value={kind}
             onChange={setKind}
             options={[
-              { value: 'gdrive', label: 'Google Drive API' },
-              { value: 'onedrive_graph', label: 'OneDrive Graph API' },
-              { value: 'supabase', label: 'Supabase Bucket' },
+              { value: 'gdrive', label: 'Google Drive' },
+              { value: 'onedrive_graph', label: 'OneDrive Cloud' },
+              { value: 'supabase', label: 'Supabase' },
             ]}
           />
 
           {kind === 'gdrive' && (
-            <div className="space-y-3 p-4 rounded-2xl bg-white/60">
+            <div className="space-y-3 p-4 rounded-[20px] bg-white/60 border border-slate-900/5">
               <SegmentedControl
                 value={gdMode}
                 onChange={setGdMode}
                 options={[
                   { value: 'service_account', label: 'Service Account JSON' },
-                  { value: 'oauth', label: 'OAuth Credentials' },
+                  { value: 'oauth', label: 'OAuth 2.0' },
                 ]}
               />
-              <input type="text" required value={gdFolderId} onChange={(e) => setGdFolderId(e.target.value)} placeholder="Google Drive Parent Folder URL or ID" className="ios-input w-full min-h-[44px] px-4 rounded-2xl text-sm font-mono-code" />
+              <input type="text" required value={gdFolderId} onChange={(e) => setGdFolderId(e.target.value)} placeholder="Google Drive Folder URL or ID" className="ios-input w-full h-11 px-4 rounded-[14px] text-sm font-mono-code" />
               {gdMode === 'service_account' ? (
-                <textarea rows={5} value={gdSaJson} onChange={(e) => setGdSaJson(e.target.value)} placeholder='Paste Service Account JSON' className="ios-input w-full p-3 rounded-2xl text-xs font-mono-code" />
+                <textarea rows={5} value={gdSaJson} onChange={(e) => setGdSaJson(e.target.value)} placeholder='Paste Service Account JSON' className="ios-input w-full p-3.5 rounded-[14px] text-xs font-mono-code" />
               ) : (
-                <div className="space-y-2">
-                  <input type="text" value={gdClientId} onChange={(e) => setGdClientId(e.target.value)} placeholder="Client ID" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
-                  <input type="password" value={gdClientSecret} onChange={(e) => setGdClientSecret(e.target.value)} placeholder="Client Secret" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
-                  <input type="password" value={gdRefreshToken} onChange={(e) => setGdRefreshToken(e.target.value)} placeholder="Refresh Token" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input type="text" value={gdClientId} onChange={(e) => setGdClientId(e.target.value)} placeholder="Client ID" className="ios-input h-10 px-3.5 rounded-[14px] text-xs font-mono-code" />
+                    <input type="password" value={gdClientSecret} onChange={(e) => setGdClientSecret(e.target.value)} placeholder="Client Secret" className="ios-input h-10 px-3.5 rounded-[14px] text-xs font-mono-code" />
+                  </div>
+                  <input type="password" value={gdRefreshToken} onChange={(e) => setGdRefreshToken(e.target.value)} placeholder="Refresh Token" className="ios-input w-full h-10 px-3.5 rounded-[14px] text-xs font-mono-code" />
                 </div>
               )}
             </div>
           )}
 
           {kind === 'onedrive_graph' && (
-            <div className="space-y-2.5 p-4 rounded-2xl bg-white/60">
-              <input type="text" required value={odClientId} onChange={(e) => setOdClientId(e.target.value)} placeholder="Microsoft Entra Client ID" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
-              <input type="text" value={odTenantId} onChange={(e) => setOdTenantId(e.target.value)} placeholder="Tenant ID (common)" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
-              <input type="password" value={odClientSecret} onChange={(e) => setOdClientSecret(e.target.value)} placeholder="Client Secret (optional)" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
-              <input type="password" value={odRefreshToken} onChange={(e) => setOdRefreshToken(e.target.value)} placeholder="Refresh Token" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
-              <input type="text" value={odRootFolderId} onChange={(e) => setOdRootFolderId(e.target.value)} placeholder="Parent Folder ID (blank = Root)" className="ios-input w-full min-h-[42px] px-3.5 rounded-2xl text-xs font-mono-code" />
+            <div className="space-y-2.5 p-4 rounded-[20px] bg-white/60 border border-slate-900/5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input type="text" required value={odClientId} onChange={(e) => setOdClientId(e.target.value)} placeholder="Client ID" className="ios-input h-10 px-3.5 rounded-[14px] text-xs font-mono-code" />
+                <input type="text" value={odTenantId} onChange={(e) => setOdTenantId(e.target.value)} placeholder="Tenant ID (common)" className="ios-input h-10 px-3.5 rounded-[14px] text-xs font-mono-code" />
+                <input type="password" value={odClientSecret} onChange={(e) => setOdClientSecret(e.target.value)} placeholder="Client Secret" className="ios-input h-10 px-3.5 rounded-[14px] text-xs font-mono-code" />
+                <input type="text" value={odRootFolderId} onChange={(e) => setOdRootFolderId(e.target.value)} placeholder="Folder ID (blank = root)" className="ios-input h-10 px-3.5 rounded-[14px] text-xs font-mono-code" />
+              </div>
+              <input type="password" value={odRefreshToken} onChange={(e) => setOdRefreshToken(e.target.value)} placeholder="Refresh Token" className="ios-input w-full h-10 px-3.5 rounded-[14px] text-xs font-mono-code" />
             </div>
           )}
 
           {testResult && (
-            <div className={`p-3 rounded-2xl text-xs flex items-start gap-2 ${testResult.ok ? 'bg-emerald-500/10 text-emerald-800' : 'bg-rose-500/10 text-rose-800'}`}>
+            <div className={`p-3 rounded-[14px] text-xs flex items-start gap-2 ${testResult.ok ? 'bg-emerald-500/10 text-emerald-800' : 'bg-rose-500/10 text-rose-800'}`}>
               {testResult.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
               <span>{testResult.message}</span>
             </div>
           )}
 
-          <div className="flex justify-between gap-2">
+          <div className="flex justify-between gap-2 pt-2">
             <PillButton variant="secondary" onClick={testInline} disabled={testing}>
-              <Database className="w-4 h-4" /> {testing ? 'Testing...' : 'Test Connection'}
+              <Database className="w-4 h-4" /> {testing ? 'Testing...' : 'Test'}
             </PillButton>
             <div className="flex gap-2">
               <PillButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</PillButton>

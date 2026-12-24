@@ -2,84 +2,80 @@
 
 :root {
   --ios-blue: #007AFF;
-  --ios-blue-hover: #0062CC;
-  --ios-ink: #0F172A;
+  --ios-blue-hover: #0066D6;
+  --ios-ink: #0B1220;
   --ios-ink-secondary: #475569;
-  --ios-ink-muted: #64748B;
-  --ios-bg: #F2F4F8;
-  --ios-glass: rgba(255, 255, 255, 0.72);
-  --ios-glass-strong: rgba(255, 255, 255, 0.88);
-  --ios-specular: rgba(255, 255, 255, 0.85);
-  --ios-hairline: rgba(15, 23, 42, 0.08);
+  --ios-bg: #F3F5FA;
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
   color: var(--ios-ink);
   background:
-    radial-gradient(1200px 700px at 10% -10%, rgba(0, 122, 255, 0.11), transparent 60%),
-    radial-gradient(900px 600px at 95% 15%, rgba(56, 189, 248, 0.10), transparent 55%),
-    radial-gradient(1000px 700px at 50% 100%, rgba(16, 185, 129, 0.06), transparent 60%),
+    radial-gradient(1000px 600px at 15% -5%, rgba(0, 122, 255, 0.10), transparent 60%),
+    radial-gradient(800px 500px at 85% 5%, rgba(99, 102, 241, 0.07), transparent 55%),
+    radial-gradient(900px 600px at 50% 105%, rgba(14, 165, 233, 0.07), transparent 60%),
     var(--ios-bg);
   min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
 }
 
 .font-mono-code {
   font-family: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-/* Apple iOS Liquid Glass Card */
 .ios-glass {
-  background: var(--ios-glass);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  border: 1px solid var(--ios-specular);
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.82);
   box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 12px 32px -12px rgba(15, 23, 42, 0.10),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    0 1px 2px rgba(11, 18, 32, 0.04),
+    0 14px 34px -16px rgba(11, 18, 32, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(11, 18, 32, 0.03);
 }
 
 .ios-glass-strong {
-  background: var(--ios-glass-strong);
-  backdrop-filter: blur(32px) saturate(200%);
-  -webkit-backdrop-filter: blur(32px) saturate(200%);
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(36px) saturate(210%);
+  -webkit-backdrop-filter: blur(36px) saturate(210%);
+  border: 1px solid rgba(255, 255, 255, 0.95);
   box-shadow:
-    0 2px 6px rgba(15, 23, 42, 0.05),
-    0 20px 44px -16px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    0 2px 6px rgba(11, 18, 32, 0.05),
+    0 24px 48px -18px rgba(11, 18, 32, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
 }
 
 .ios-glass-dark {
-  background: rgba(20, 23, 30, 0.72);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(18, 21, 28, 0.72);
+  backdrop-filter: blur(32px) saturate(180%);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    0 18px 40px -16px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    0 20px 44px -16px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .ios-input {
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(15, 23, 42, 0.10);
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.03);
-  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(11, 18, 32, 0.09);
+  box-shadow: inset 0 1px 2px rgba(11, 18, 32, 0.03);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
 }
 
 .ios-input:focus {
   outline: none;
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.98);
   border-color: var(--ios-blue);
-  box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.15);
+  box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.14);
 }
 
 .ios-pill-btn {
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease, box-shadow 160ms ease;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, box-shadow 150ms ease;
 }
 .ios-pill-btn:active {
-  transform: scale(0.975);
+  transform: scale(0.97);
 }
 
 .tabular-nums {

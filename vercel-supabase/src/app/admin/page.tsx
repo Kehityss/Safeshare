@@ -4,7 +4,6 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Check,
-  Code2,
   Copy,
   Download,
   ExternalLink,
@@ -15,7 +14,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import { GlassCard, GlassModal, PillButton, StatusBadge } from '@/components/GlassUI';
+import { GlassCard, GlassModal, IconPillButton, PillButton, StatusBadge } from '@/components/GlassUI';
 import { apiFetch, formatBytes } from '@/lib/client-utils';
 
 interface AdminEvent {
@@ -42,12 +41,10 @@ export default function AdminEventsPage() {
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
   const [qrEvent, setQrEvent] = useState<AdminEvent | null>(null);
-  const [zohoEvent, setZohoEvent] = useState<AdminEvent | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [folderName, setFolderName] = useState('');
-  const [description, setDescription] = useState('');
   const [storageTargetId, setStorageTargetId] = useState('');
   const [accessCode, setAccessCode] = useState('');
   const [moderationMode, setModerationMode] = useState<'auto_approve' | 'require_approval'>('auto_approve');
@@ -83,7 +80,6 @@ export default function AdminEventsPage() {
         body: JSON.stringify({
           name,
           folder_name: folderName || name,
-          description,
           storage_target_id: storageTargetId || null,
           access_code: accessCode || null,
           moderation_mode: moderationMode,
@@ -95,7 +91,6 @@ export default function AdminEventsPage() {
       setCreateOpen(false);
       setName('');
       setFolderName('');
-      setDescription('');
       setAccessCode('');
       await loadAll();
     } catch (err) {
@@ -114,7 +109,7 @@ export default function AdminEventsPage() {
   };
 
   const deleteEvent = async (ev: AdminEvent) => {
-    if (!confirm(`Delete "${ev.name}" from Safeshare? Cloud files in Google Drive/OneDrive stay safe.`)) return;
+    if (!confirm(`Delete "${ev.name}"? Remote cloud files remain untouched.`)) return;
     await apiFetch(`/api/admin/events/${ev.id}?delete_remote=false`, { method: 'DELETE' });
     await loadAll();
   };
@@ -122,30 +117,17 @@ export default function AdminEventsPage() {
   const copyLink = (id: string, url: string) => {
     navigator.clipboard.writeText(url);
     setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1800);
+    setTimeout(() => setCopiedId(null), 1600);
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Event Folders</h1>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Create folders, connect Google Drive or OneDrive API, and share blind guest links.
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <Link href="/admin/storage">
-            <PillButton variant="secondary">
-              <HardDrive className="w-4 h-4" />
-              <span>Cloud APIs ({targets.length})</span>
-            </PillButton>
-          </Link>
-          <PillButton onClick={() => setCreateOpen(true)}>
-            <FolderPlus className="w-4 h-4" />
-            <span>New Event Folder</span>
-          </PillButton>
-        </div>
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.03em]">Event Folders</h1>
+        <PillButton onClick={() => setCreateOpen(true)}>
+          <FolderPlus className="w-4 h-4" />
+          <span>New Folder</span>
+        </PillButton>
       </div>
 
       {loading ? (
@@ -155,36 +137,49 @@ export default function AdminEventsPage() {
           ))}
         </div>
       ) : events.length === 0 ? (
-        <GlassCard className="p-10 text-center space-y-3">
-          <FolderPlus className="w-11 h-11 text-[#007AFF] mx-auto" />
-          <h2 className="text-lg font-semibold">No Event Folders Yet</h2>
-          <PillButton onClick={() => setCreateOpen(true)}>Create First Event Folder</PillButton>
+        <GlassCard className="p-12 text-center space-y-4">
+          <div className="w-14 h-14 rounded-[18px] bg-[#007AFF]/10 text-[#007AFF] flex items-center justify-center mx-auto">
+            <FolderPlus className="w-7 h-7" />
+          </div>
+          <h2 className="text-lg font-semibold tracking-[-0.02em]">No Event Folders</h2>
+          <PillButton onClick={() => setCreateOpen(true)}>Create Event Folder</PillButton>
         </GlassCard>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {events.map((ev) => {
             const guestLink = `${window.location.origin}/e/${ev.slug}`;
             return (
-              <GlassCard key={ev.id} className="p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <Link href={`/admin/events/${ev.id}`} className="text-lg font-semibold hover:text-[#007AFF] truncate block">
+              <GlassCard key={ev.id} className="p-5 flex flex-col justify-between gap-5">
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: ev.accent_color || '#007AFF' }} />
+                      <Link href={`/admin/events/${ev.id}`} className="text-lg font-semibold tracking-[-0.02em] hover:text-[#007AFF] truncate">
                         {ev.name}
                       </Link>
-                      <p className="text-xs font-mono-code text-slate-500 truncate">Folder: /{ev.folder_name}</p>
                     </div>
-                    <button type="button" onClick={() => toggleActive(ev)} className="cursor-pointer">
+                    <button type="button" onClick={() => toggleActive(ev)} className="cursor-pointer shrink-0">
                       <StatusBadge tone={ev.is_active ? 'success' : 'warning'}>
-                        {ev.is_active ? 'Active' : 'Paused'}
+                        {ev.is_active ? 'Live' : 'Paused'}
                       </StatusBadge>
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-[18px] bg-white/60 border border-slate-900/5">
+                    <div>
+                      <span className="text-[11px] font-medium text-slate-500 block">Items</span>
+                      <span className="font-bold text-base tabular-nums">{ev.stats.total_media}</span>
+                    </div>
+                    <div>
+                      <span className="text-[11px] font-medium text-slate-500 block">Size</span>
+                      <span className="font-bold text-base tabular-nums">{formatBytes(ev.stats.total_bytes)}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <StatusBadge tone="blue">
                       <HardDrive className="w-3 h-3" />
-                      {ev.resolved_storage ? ev.resolved_storage.name : 'Supabase Private Bucket'}
+                      {ev.resolved_storage ? ev.resolved_storage.name : 'Supabase'}
                     </StatusBadge>
                     {ev.has_access_code && (
                       <StatusBadge tone="neutral">
@@ -195,49 +190,41 @@ export default function AdminEventsPage() {
                       <StatusBadge tone="warning">{ev.stats.pending_media} pending</StatusBadge>
                     )}
                   </div>
-
-                  <div className="grid grid-cols-2 gap-2 p-3 rounded-2xl bg-white/55 text-xs">
-                    <div>
-                      <span className="text-slate-500 block">Uploads</span>
-                      <span className="font-semibold text-sm tabular-nums">{ev.stats.total_media}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Volume</span>
-                      <span className="font-semibold text-sm tabular-nums">{formatBytes(ev.stats.total_bytes)}</span>
-                    </div>
-                  </div>
                 </div>
 
-                <div className="space-y-2 pt-2 border-t border-slate-900/6">
-                  <div className="flex items-center gap-1.5">
+                <div className="space-y-2.5 pt-3 border-t border-slate-900/6">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => copyLink(ev.id, guestLink)}
-                      className="flex-1 min-h-[38px] px-3 rounded-full bg-white/80 hover:bg-white border border-slate-900/8 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="ios-pill-btn flex-1 h-10 px-3.5 rounded-full bg-white/82 hover:bg-white border border-slate-900/8 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       {copiedId === ev.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                       <span>{copiedId === ev.id ? 'Copied' : 'Copy Link'}</span>
                     </button>
-                    <button type="button" onClick={() => setQrEvent(ev)} className="w-10 h-10 rounded-full bg-white/80 border border-slate-900/8 flex items-center justify-center cursor-pointer">
+                    <IconPillButton title="QR Code" onClick={() => setQrEvent(ev)}>
                       <QrCode className="w-4 h-4" />
-                    </button>
-                    <button type="button" onClick={() => setZohoEvent(ev)} className="w-10 h-10 rounded-full bg-white/80 border border-slate-900/8 flex items-center justify-center cursor-pointer">
-                      <Code2 className="w-4 h-4" />
-                    </button>
-                    <a href={guestLink} target="_blank" rel="noreferrer" className="w-10 h-10 rounded-full bg-white/80 border border-slate-900/8 flex items-center justify-center">
+                    </IconPillButton>
+                    <a
+                      href={guestLink}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open Drop Page"
+                      className="ios-pill-btn w-10 h-10 rounded-full bg-white/82 hover:bg-white border border-slate-900/8 flex items-center justify-center text-slate-700"
+                    >
                       <ExternalLink className="w-4 h-4" />
                     </a>
                   </div>
                   <div className="flex items-center gap-2">
                     <Link href={`/admin/events/${ev.id}`} className="flex-1">
-                      <PillButton className="w-full !min-h-[38px] !py-1.5 text-xs">
+                      <PillButton className="w-full !h-10 text-xs">
                         <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span>Manage Photos &amp; ZIP</span>
+                        <span>Open Folder</span>
                       </PillButton>
                     </Link>
-                    <button type="button" onClick={() => deleteEvent(ev)} className="w-10 h-10 rounded-full hover:bg-rose-500/12 text-rose-600 flex items-center justify-center cursor-pointer">
+                    <IconPillButton title="Delete" tone="danger" onClick={() => deleteEvent(ev)}>
                       <Trash2 className="w-4 h-4" />
-                    </button>
+                    </IconPillButton>
                   </div>
                 </div>
               </GlassCard>
@@ -246,67 +233,61 @@ export default function AdminEventsPage() {
         </div>
       )}
 
-      <GlassModal open={createOpen} title="Create Event Folder" onClose={() => setCreateOpen(false)}>
+      <GlassModal open={createOpen} title="New Event Folder" onClose={() => setCreateOpen(false)}>
         <form onSubmit={handleCreate} className="space-y-4">
-          <input type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Event Name" className="ios-input w-full min-h-[44px] px-4 rounded-2xl text-sm" />
+          <input type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Event name" className="ios-input w-full h-11 px-4 rounded-[14px] text-sm" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="text" value={folderName} onChange={(e) => setFolderName(e.target.value)} placeholder="Folder Name (optional)" className="ios-input min-h-[44px] px-4 rounded-2xl text-sm font-mono-code" />
-            <select value={storageTargetId} onChange={(e) => setStorageTargetId(e.target.value)} className="ios-input min-h-[44px] px-3 rounded-2xl text-sm">
-              <option value="">Default Storage Target</option>
+            <input type="text" value={folderName} onChange={(e) => setFolderName(e.target.value)} placeholder="Folder name (auto)" className="ios-input h-11 px-4 rounded-[14px] text-sm font-mono-code" />
+            <select value={storageTargetId} onChange={(e) => setStorageTargetId(e.target.value)} className="ios-input h-11 px-3.5 rounded-[14px] text-sm">
+              <option value="">Default Storage</option>
               {targets.map((t) => (
-                <option key={t.id} value={t.id}>{t.name} ({t.kind})</option>
+                <option key={t.id} value={t.id}>{t.name}</option>
               ))}
             </select>
           </div>
-          <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Guest instructions (optional)" className="ios-input w-full min-h-[44px] px-4 rounded-2xl text-sm" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input type="text" value={accessCode} onChange={(e) => setAccessCode(e.target.value)} placeholder="Guest PIN (optional)" className="ios-input min-h-[44px] px-4 rounded-2xl text-sm" />
-            <select value={moderationMode} onChange={(e) => setModerationMode(e.target.value as 'auto_approve' | 'require_approval')} className="ios-input min-h-[44px] px-3 rounded-2xl text-sm">
-              <option value="auto_approve">Instant sync to folder</option>
-              <option value="require_approval">Hold until Admin approves</option>
+            <input type="text" value={accessCode} onChange={(e) => setAccessCode(e.target.value)} placeholder="Guest PIN (optional)" className="ios-input h-11 px-4 rounded-[14px] text-sm" />
+            <select value={moderationMode} onChange={(e) => setModerationMode(e.target.value as 'auto_approve' | 'require_approval')} className="ios-input h-11 px-3.5 rounded-[14px] text-sm">
+              <option value="auto_approve">Instant folder sync</option>
+              <option value="require_approval">Approve before sync</option>
             </select>
           </div>
-          <select value={duplicateMode} onChange={(e) => setDuplicateMode(e.target.value as 'flag' | 'reject')} className="ios-input w-full min-h-[44px] px-3 rounded-2xl text-sm">
-            <option value="flag">Flag duplicate photos</option>
-            <option value="reject">Reject duplicate photos</option>
+          <select value={duplicateMode} onChange={(e) => setDuplicateMode(e.target.value as 'flag' | 'reject')} className="ios-input w-full h-11 px-3.5 rounded-[14px] text-sm">
+            <option value="flag">Flag duplicates</option>
+            <option value="reject">Skip duplicates</option>
           </select>
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <input type="checkbox" checked={allowVideos} onChange={(e) => setAllowVideos(e.target.checked)} className="w-4 h-4 accent-[#007AFF]" />
-            <span>Allow video uploads</span>
-          </label>
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <input type="checkbox" checked={keepCache} onChange={(e) => setKeepCache(e.target.checked)} className="w-4 h-4 accent-[#007AFF]" />
-            <span>Keep Supabase cache copy after Drive/OneDrive sync</span>
-          </label>
-          <div className="flex justify-end gap-2">
+          <div className="space-y-2 text-sm">
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input type="checkbox" checked={allowVideos} onChange={(e) => setAllowVideos(e.target.checked)} className="w-4 h-4 accent-[#007AFF]" />
+              <span>Allow videos</span>
+            </label>
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input type="checkbox" checked={keepCache} onChange={(e) => setKeepCache(e.target.checked)} className="w-4 h-4 accent-[#007AFF]" />
+              <span>Keep Supabase cache for fast ZIP</span>
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
             <PillButton variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</PillButton>
             <PillButton type="submit" disabled={creating}>{creating ? 'Creating...' : 'Create'}</PillButton>
           </div>
         </form>
       </GlassModal>
 
-      <GlassModal open={!!qrEvent} title={qrEvent ? `QR — ${qrEvent.name}` : ''} onClose={() => setQrEvent(null)} maxWidth="max-w-md">
+      <GlassModal open={!!qrEvent} title={qrEvent ? qrEvent.name : ''} onClose={() => setQrEvent(null)} maxWidth="max-w-sm">
         {qrEvent && (
-          <div className="text-center space-y-4">
-            <img src={`/api/admin/events/${qrEvent.id}/qr?format=svg`} alt="QR" className="w-56 h-56 mx-auto bg-white p-3 rounded-3xl" />
-            <div className="flex gap-2 justify-center">
+          <div className="text-center space-y-5">
+            <div className="inline-block p-4 rounded-[24px] bg-white border border-slate-900/6 shadow-sm">
+              <img src={`/api/admin/events/${qrEvent.id}/qr?format=svg`} alt="QR" className="w-52 h-52 mx-auto" />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
               <a href={`/api/admin/events/${qrEvent.id}/qr?format=png`} download={`${qrEvent.slug}-qr.png`}>
-                <PillButton><Download className="w-4 h-4" /> PNG</PillButton>
+                <PillButton className="w-full"><Download className="w-4 h-4" /> PNG</PillButton>
+              </a>
+              <a href={`/api/admin/events/${qrEvent.id}/qr?format=svg`} download={`${qrEvent.slug}-qr.svg`}>
+                <PillButton variant="secondary" className="w-full">SVG</PillButton>
               </a>
             </div>
           </div>
-        )}
-      </GlassModal>
-
-      <GlassModal open={!!zohoEvent} title="Embed in Zoho Creator" onClose={() => setZohoEvent(null)}>
-        {zohoEvent && (
-          <pre className="p-3.5 rounded-2xl bg-slate-900 text-slate-100 text-xs font-mono-code overflow-x-auto">
-{`<iframe
-  src="${window.location.origin}/e/${zohoEvent.slug}"
-  style="width:100%;height:760px;border:0;border-radius:20px;"
-  allow="camera; microphone"
-></iframe>`}
-          </pre>
         )}
       </GlassModal>
     </div>
