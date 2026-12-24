@@ -3,12 +3,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Cloud,
   Database,
   FolderOpen,
   HardDrive,
-  KeyRound,
   PlugZap,
+  Plus,
   Star,
   Trash2,
   XCircle,
@@ -196,22 +195,14 @@ export default function StoragePage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.03em]">Storage</h1>
-        <div className="flex flex-wrap gap-2">
-          <PillButton variant="secondary" onClick={handlePickExplorerFolder}>
-            <FolderOpen className="w-4 h-4 text-[#007AFF]" />
-            <span>Select OneDrive / Explorer Folder</span>
-          </PillButton>
-          <PillButton variant="secondary" onClick={() => openNew('onedrive_graph')}>
-            <Cloud className="w-4 h-4 text-[#007AFF]" />
-            <span>OneDrive Cloud</span>
-          </PillButton>
+        {targets.length > 0 && (
           <PillButton onClick={() => openNew('gdrive')}>
-            <KeyRound className="w-4 h-4" />
-            <span>Google Drive API</span>
+            <Plus className="w-4 h-4" />
+            <span>Add Storage</span>
           </PillButton>
-        </div>
+        )}
       </div>
 
       {explorerError && (

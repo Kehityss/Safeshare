@@ -6,8 +6,8 @@ import {
   Folder,
   FolderPlus,
   HardDrive,
-  KeyRound,
   PlugZap,
+  Plus,
   Star,
   Trash2,
   XCircle,
@@ -279,18 +279,14 @@ export default function StoragePage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.03em]">Storage</h1>
-        <div className="flex flex-wrap gap-2">
-          <PillButton variant="secondary" onClick={() => openNewModal('local_onedrive')}>
-            <Folder className="w-4 h-4 text-[#007AFF]" />
-            <span>OneDrive Folder</span>
+        {targets.length > 0 && (
+          <PillButton onClick={() => openNewModal('local_onedrive')}>
+            <Plus className="w-4 h-4" />
+            <span>Add Storage</span>
           </PillButton>
-          <PillButton onClick={() => openNewModal('gdrive')}>
-            <KeyRound className="w-4 h-4" />
-            <span>Google Drive API</span>
-          </PillButton>
-        </div>
+        )}
       </div>
 
       {loading ? (
