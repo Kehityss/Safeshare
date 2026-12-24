@@ -20,7 +20,6 @@ import {
   listExplorerFolders,
   pickAndSaveExplorerFolder,
   removeExplorerFolder,
-  setDefaultExplorerFolder,
   supportsFileExplorerPicker,
 } from '@/lib/explorer-sync';
 
@@ -237,7 +236,7 @@ export default function StoragePage() {
           </p>
         ) : explorerFolders.length === 0 ? (
           <div className="p-4 rounded-[18px] bg-white/55 border border-slate-900/5 text-xs text-slate-500">
-            No File Explorer folder selected yet. Click <strong>Browse File Explorer</strong> above and choose your OneDrive folder.
+            No File Explorer folder selected yet.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -246,33 +245,11 @@ export default function StoragePage() {
                 key={f.id}
                 className="p-4 rounded-[20px] bg-white/70 border border-slate-900/6 flex items-center justify-between gap-3"
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <FolderOpen className="w-4 h-4 text-[#007AFF] shrink-0" />
-                    <span className="font-semibold text-sm truncate">{f.name}</span>
-                    {f.isDefault && (
-                      <StatusBadge tone="blue">
-                        <Star className="w-3 h-3" /> Default
-                      </StatusBadge>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Creates &lt;EventFolder&gt; subfolder inside &quot;{f.name}&quot; on sync
-                  </p>
+                <div className="flex items-center gap-2 min-w-0">
+                  <FolderOpen className="w-4 h-4 text-[#007AFF] shrink-0" />
+                  <span className="font-semibold text-sm truncate">{f.name}</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {!f.isDefault && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await setDefaultExplorerFolder(f.id);
-                        setExplorerFolders(await listExplorerFolders());
-                      }}
-                      className="h-9 px-3 rounded-full bg-white border border-slate-900/8 text-xs font-semibold cursor-pointer"
-                    >
-                      Set Default
-                    </button>
-                  )}
                   <IconPillButton title="Verify Folder Access" onClick={() => handleTestExplorer(f)}>
                     <PlugZap className="w-3.5 h-3.5" />
                   </IconPillButton>
