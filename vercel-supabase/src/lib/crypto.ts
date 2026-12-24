@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 
 function getMasterKey(): Buffer {
   const raw =
+    process.env.TOKEN_ENCRYPTION_KEY ||
     process.env.SAFESHARE_MASTER_KEY ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     'dev-fallback-master-key-change-me';

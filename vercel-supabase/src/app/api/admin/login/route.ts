@@ -5,7 +5,7 @@ import { signToken } from '@/lib/crypto';
 export async function POST(req: NextRequest) {
   const { username, password } = (await req.json()) as { username?: string; password?: string };
   const expectedUser = process.env.ADMIN_USERNAME || 'admin';
-  const expectedPass = process.env.ADMIN_PASSWORD || 'changeme-safeshare';
+  const expectedPass = process.env.ADMIN_PASSWORD || 'changeme-picpool';
   if ((username || '').trim() !== expectedUser || password !== expectedPass) {
     return NextResponse.json({ error: 'Invalid username or password' }, { status: 401 });
   }

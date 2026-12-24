@@ -1,10 +1,10 @@
-use crate::{crypto, db::Db, storage};
+use crate::{config::AppConfig, db::Db, media, storage};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::Notify;
 use tracing::{error, info, warn};
 
-pub fn spawn_sync_worker(db: Db, master_key: [u8; 32], notify: Arc<Notify>) {
+pub fn spawn_sync_worker(db: Db, config: AppConfig, notify: Arc<Notify>) {
     tokio::spawn(async move {
         loop {
             let jobs = match db.fetch_due_sync_jobs(10) {
@@ -25,7 +25,7 @@ pub fn spawn_sync_worker(db: Db, master_key: [u8; 32], notify: Arc<Notify>) {
 
             for job in jobs {
                 let _ = db.mark_sync_job_running(&job.id);
-                if let Err(err) = process_job(&db, &master_key, &job.media_id, &job.event_id, &job.storage_target_id).await {
+                if let Err(err) = process_job(&db, &config, &job.media_id, &job.event_id).await {
                     let attempts = job.attempts + 1;
                     let delay_secs = match attempts {
                         1 => 5,
@@ -35,12 +35,20 @@ pub fn spawn_sync_worker(db: Db, master_key: [u8; 32], notify: Arc<Notify>) {
                         _ => 1800,
                     };
                     let dead = attempts >= 6;
-                    let next_run = (chrono::Utc::now() + chrono::Duration::seconds(delay_secs)).to_rfc3339();
+                    let next_run =
+                        (chrono::Utc::now() + chrono::Duration::seconds(delay_secs)).to_rfc3339();
                     let msg = format!("{err:#}");
                     warn!("sync job {} failed (attempt {}): {}", job.id, attempts, msg);
                     let _ = db.mark_sync_job_retry(&job.id, attempts, &next_run, &msg, dead);
                     let status_str = if dead { "failed" } else { "pending" };
-                    let _ = db.update_media_sync(&job.media_id, status_str, None, None, Some(&msg), false);
+                    let _ = db.update_media_sync(
+                        &job.media_id,
+                        status_str,
+                        None,
+                        None,
+                        Some(&msg),
+                        false,
+                    );
                 } else {
                     let _ = db.mark_sync_job_done(&job.id);
                 }
@@ -51,10 +59,9 @@ pub fn spawn_sync_worker(db: Db, master_key: [u8; 32], notify: Arc<Notify>) {
 
 async fn process_job(
     db: &Db,
-    master_key: &[u8; 32],
+    config: &AppConfig,
     media_id: &str,
     event_id: &str,
-    storage_target_id: &str,
 ) -> anyhow::Result<()> {
     let media = db
         .get_media_item(media_id)?
@@ -65,11 +72,8 @@ async fn process_job(
     let event = db
         .get_event_by_id(event_id)?
         .ok_or_else(|| anyhow::anyhow!("event missing"))?;
-    let target = db
-        .get_storage_target(storage_target_id)?
-        .ok_or_else(|| anyhow::anyhow!("storage target missing"))?;
-    let dec = crypto::decrypt_json_secret(master_key, &target.config_json_enc)?;
-    let cfg: storage::StorageConfig = serde_json::from_str(&dec)?;
+    let (_, _, kind, cfg) = media::resolve_storage_for_event_parts(config, db, &event)?
+        .ok_or_else(|| anyhow::anyhow!("storage destination missing"))?;
     let backend = storage::build_backend(&cfg)?;
 
     let local_stage = media
@@ -98,7 +102,7 @@ async fn process_job(
         )
         .await?;
 
-    let purge_local = !event.keep_local_cache && target.kind != "local_onedrive";
+    let purge_local = !event.keep_local_cache && kind != "local_onedrive";
     if purge_local {
         let _ = tokio::fs::remove_file(stage_path).await;
     }
@@ -112,6 +116,6 @@ async fn process_job(
         purge_local,
     )?;
 
-    info!("synced media {} to target {}", media.id, target.name);
+    info!("synced media {} to {}", media.id, kind);
     Ok(())
 }

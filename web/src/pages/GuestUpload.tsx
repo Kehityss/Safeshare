@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   Camera,
   CheckCircle2,
   FolderLock,
   ImagePlus,
+  Images,
   Lock,
   RotateCw,
   ShieldCheck,
@@ -195,9 +196,19 @@ export default function GuestUpload() {
             <h1 className="text-2xl font-bold tracking-[-0.025em]">{event.name}</h1>
             {event.description && <p className="text-sm text-slate-600 mt-1">{event.description}</p>}
           </div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-xs font-medium text-emerald-800">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Private Drop</span>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-xs font-medium text-emerald-800">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{event.allow_guest_view ? 'Shared Event Pool' : 'Private Drop'}</span>
+            </div>
+            {event.allow_guest_view && event.view_url && (
+              <Link to={event.view_url}>
+                <PillButton variant="secondary" className="!h-9 px-3.5 text-xs">
+                  <Images className="w-3.5 h-3.5" />
+                  <span>View All Photos</span>
+                </PillButton>
+              </Link>
+            )}
           </div>
         </GlassCard>
 

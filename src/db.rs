@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -30,6 +31,24 @@ pub struct StorageTargetRow {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SelectedFolder {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageConnectionRow {
+    pub id: String,
+    pub provider: String,
+    pub account_email: String,
+    pub refresh_token_encrypted: String,
+    pub selected_folders_json: String,
+    pub default_folder_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EventRow {
     pub id: String,
     pub name: String,
@@ -37,6 +56,9 @@ pub struct EventRow {
     pub folder_name: String,
     pub description: String,
     pub storage_target_id: Option<String>,
+    pub storage_connection_id: Option<String>,
+    pub destination_folder_id: Option<String>,
+    pub destination_folder_name: Option<String>,
     pub access_code_hash: Option<String>,
     pub has_access_code: bool,
     pub moderation_mode: String,
@@ -46,6 +68,9 @@ pub struct EventRow {
     pub max_uploads_per_event: Option<i64>,
     pub expires_at: Option<String>,
     pub keep_local_cache: bool,
+    pub allow_guest_view: bool,
+    pub allow_guest_download: bool,
+    pub view_token: String,
     pub wall_token: String,
     pub accent_color: String,
     pub is_active: bool,
@@ -84,13 +109,16 @@ pub struct SyncJobRow {
     pub id: String,
     pub media_id: String,
     pub event_id: String,
-    pub storage_target_id: String,
+    pub storage_target_id: Option<String>,
+    pub storage_connection_id: Option<String>,
     pub attempts: i64,
     pub next_run_at: String,
     pub last_error: Option<String>,
     pub status: String,
     pub updated_at: String,
 }
+
+const EVENT_SELECT_COLS: &str = "id, name, slug, folder_name, description, storage_target_id, storage_connection_id, destination_folder_id, destination_folder_name, access_code_hash, moderation_mode, duplicate_mode, allow_videos, max_file_size_mb, max_uploads_per_event, expires_at, keep_local_cache, allow_guest_view, allow_guest_download, COALESCE(view_token, ''), wall_token, accent_color, is_active, webhook_url, remote_folder_id, created_at";
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
@@ -139,6 +167,16 @@ impl Db {
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS storage_connections (
+                id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                account_email TEXT NOT NULL DEFAULT '',
+                refresh_token_encrypted TEXT NOT NULL DEFAULT '',
+                selected_folders_json TEXT NOT NULL DEFAULT '[]',
+                default_folder_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS events (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -146,6 +184,9 @@ impl Db {
                 folder_name TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
                 storage_target_id TEXT REFERENCES storage_targets(id) ON DELETE SET NULL,
+                storage_connection_id TEXT REFERENCES storage_connections(id) ON DELETE SET NULL,
+                destination_folder_id TEXT,
+                destination_folder_name TEXT,
                 access_code_hash TEXT,
                 moderation_mode TEXT NOT NULL DEFAULT 'auto_approve',
                 duplicate_mode TEXT NOT NULL DEFAULT 'flag',
@@ -154,6 +195,9 @@ impl Db {
                 max_uploads_per_event INTEGER,
                 expires_at TEXT,
                 keep_local_cache INTEGER NOT NULL DEFAULT 1,
+                allow_guest_view INTEGER NOT NULL DEFAULT 0,
+                allow_guest_download INTEGER NOT NULL DEFAULT 0,
+                view_token TEXT,
                 wall_token TEXT NOT NULL,
                 accent_color TEXT NOT NULL DEFAULT '#007AFF',
                 is_active INTEGER NOT NULL DEFAULT 1,
@@ -192,16 +236,89 @@ impl Db {
                 id TEXT PRIMARY KEY,
                 media_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
                 event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-                storage_target_id TEXT NOT NULL REFERENCES storage_targets(id) ON DELETE CASCADE,
+                storage_target_id TEXT REFERENCES storage_targets(id) ON DELETE CASCADE,
+                storage_connection_id TEXT REFERENCES storage_connections(id) ON DELETE CASCADE,
                 attempts INTEGER NOT NULL DEFAULT 0,
                 next_run_at TEXT NOT NULL,
                 last_error TEXT,
                 status TEXT NOT NULL DEFAULT 'queued',
                 updated_at TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_sync_jobs_due ON sync_jobs(status, next_run_at);
             "#,
         )?;
+
+        // Safe incremental column migrations for pre-existing databases
+        let event_cols = table_columns(&conn, "events")?;
+        for (col, ddl) in [
+            ("storage_connection_id", "ALTER TABLE events ADD COLUMN storage_connection_id TEXT REFERENCES storage_connections(id) ON DELETE SET NULL"),
+            ("destination_folder_id", "ALTER TABLE events ADD COLUMN destination_folder_id TEXT"),
+            ("destination_folder_name", "ALTER TABLE events ADD COLUMN destination_folder_name TEXT"),
+            ("allow_guest_view", "ALTER TABLE events ADD COLUMN allow_guest_view INTEGER NOT NULL DEFAULT 0"),
+            ("allow_guest_download", "ALTER TABLE events ADD COLUMN allow_guest_download INTEGER NOT NULL DEFAULT 0"),
+            ("view_token", "ALTER TABLE events ADD COLUMN view_token TEXT"),
+        ] {
+            if !event_cols.contains(col) {
+                conn.execute_batch(ddl)?;
+            }
+        }
+        conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_events_view_token ON events(view_token);")?;
+
+        // Backfill view_token for legacy events
+        let mut missing_stmt = conn.prepare("SELECT id FROM events WHERE view_token IS NULL OR view_token = ''")?;
+        let missing_ids: Vec<String> = missing_stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop(missing_stmt);
+        for eid in missing_ids {
+            let tok = crate::crypto::random_hex(16);
+            conn.execute("UPDATE events SET view_token = ?1 WHERE id = ?2", params![tok, eid])?;
+        }
+
+        // Migrate legacy sync_jobs table if storage_target_id was NOT NULL or missing storage_connection_id
+        let mut sync_needs_rebuild = false;
+        {
+            let mut stmt = conn.prepare("PRAGMA table_info(sync_jobs)")?;
+            let mut has_conn_col = false;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let name: String = row.get(1)?;
+                let notnull: i64 = row.get(3)?;
+                if name == "storage_connection_id" {
+                    has_conn_col = true;
+                }
+                if name == "storage_target_id" && notnull != 0 {
+                    sync_needs_rebuild = true;
+                }
+            }
+            if !has_conn_col {
+                sync_needs_rebuild = true;
+            }
+        }
+        if sync_needs_rebuild {
+            conn.execute_batch(
+                r#"
+                PRAGMA foreign_keys=OFF;
+                CREATE TABLE sync_jobs_new (
+                    id TEXT PRIMARY KEY,
+                    media_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+                    event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    storage_target_id TEXT REFERENCES storage_targets(id) ON DELETE CASCADE,
+                    storage_connection_id TEXT REFERENCES storage_connections(id) ON DELETE CASCADE,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_run_at TEXT NOT NULL,
+                    last_error TEXT,
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO sync_jobs_new (id, media_id, event_id, storage_target_id, attempts, next_run_at, last_error, status, updated_at)
+                SELECT id, media_id, event_id, storage_target_id, attempts, next_run_at, last_error, status, updated_at FROM sync_jobs;
+                DROP TABLE sync_jobs;
+                ALTER TABLE sync_jobs_new RENAME TO sync_jobs;
+                PRAGMA foreign_keys=ON;
+                "#,
+            )?;
+        }
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_sync_jobs_due ON sync_jobs(status, next_run_at);")?;
         Ok(())
     }
 
@@ -318,11 +435,93 @@ impl Db {
         Ok(())
     }
 
-    pub fn list_events(&self) -> Result<Vec<EventRow>> {
+    pub fn list_storage_connections(&self) -> Result<Vec<StorageConnectionRow>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, slug, folder_name, description, storage_target_id, access_code_hash, moderation_mode, duplicate_mode, allow_videos, max_file_size_mb, max_uploads_per_event, expires_at, keep_local_cache, wall_token, accent_color, is_active, webhook_url, remote_folder_id, created_at FROM events ORDER BY created_at DESC",
+            "SELECT id, provider, account_email, refresh_token_encrypted, selected_folders_json, default_folder_id, created_at FROM storage_connections ORDER BY created_at DESC",
         )?;
+        let rows = stmt
+            .query_map([], map_storage_connection)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn get_storage_connection(&self, id: &str) -> Result<Option<StorageConnectionRow>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, provider, account_email, refresh_token_encrypted, selected_folders_json, default_folder_id, created_at FROM storage_connections WHERE id = ?1",
+            params![id],
+            map_storage_connection,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn find_storage_connection_by_provider_email(
+        &self,
+        provider: &str,
+        account_email: &str,
+    ) -> Result<Option<StorageConnectionRow>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, provider, account_email, refresh_token_encrypted, selected_folders_json, default_folder_id, created_at FROM storage_connections WHERE provider = ?1 AND lower(account_email) = lower(?2) LIMIT 1",
+            params![provider, account_email],
+            map_storage_connection,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn upsert_storage_connection(&self, row: &StorageConnectionRow) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            r#"
+            INSERT INTO storage_connections (id, provider, account_email, refresh_token_encrypted, selected_folders_json, default_folder_id, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(id) DO UPDATE SET
+                provider = excluded.provider,
+                account_email = excluded.account_email,
+                refresh_token_encrypted = excluded.refresh_token_encrypted,
+                selected_folders_json = excluded.selected_folders_json,
+                default_folder_id = excluded.default_folder_id
+            "#,
+            params![
+                row.id,
+                row.provider,
+                row.account_email,
+                row.refresh_token_encrypted,
+                row.selected_folders_json,
+                row.default_folder_id,
+                row.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_connection_folders(
+        &self,
+        id: &str,
+        selected_folders_json: &str,
+        default_folder_id: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE storage_connections SET selected_folders_json = ?1, default_folder_id = ?2 WHERE id = ?3",
+            params![selected_folders_json, default_folder_id, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_storage_connection(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM storage_connections WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn list_events(&self) -> Result<Vec<EventRow>> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!("SELECT {EVENT_SELECT_COLS} FROM events ORDER BY created_at DESC");
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt
             .query_map([], map_event)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -331,24 +530,26 @@ impl Db {
 
     pub fn get_event_by_id(&self, id: &str) -> Result<Option<EventRow>> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            "SELECT id, name, slug, folder_name, description, storage_target_id, access_code_hash, moderation_mode, duplicate_mode, allow_videos, max_file_size_mb, max_uploads_per_event, expires_at, keep_local_cache, wall_token, accent_color, is_active, webhook_url, remote_folder_id, created_at FROM events WHERE id = ?1",
-            params![id],
-            map_event,
-        )
-        .optional()
-        .map_err(Into::into)
+        let sql = format!("SELECT {EVENT_SELECT_COLS} FROM events WHERE id = ?1");
+        conn.query_row(&sql, params![id], map_event)
+            .optional()
+            .map_err(Into::into)
     }
 
     pub fn get_event_by_slug(&self, slug: &str) -> Result<Option<EventRow>> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            "SELECT id, name, slug, folder_name, description, storage_target_id, access_code_hash, moderation_mode, duplicate_mode, allow_videos, max_file_size_mb, max_uploads_per_event, expires_at, keep_local_cache, wall_token, accent_color, is_active, webhook_url, remote_folder_id, created_at FROM events WHERE slug = ?1",
-            params![slug],
-            map_event,
-        )
-        .optional()
-        .map_err(Into::into)
+        let sql = format!("SELECT {EVENT_SELECT_COLS} FROM events WHERE slug = ?1");
+        conn.query_row(&sql, params![slug], map_event)
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn get_event_by_view_token(&self, view_token: &str) -> Result<Option<EventRow>> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!("SELECT {EVENT_SELECT_COLS} FROM events WHERE view_token = ?1");
+        conn.query_row(&sql, params![view_token], map_event)
+            .optional()
+            .map_err(Into::into)
     }
 
     pub fn insert_event(&self, ev: &EventRow) -> Result<()> {
@@ -356,10 +557,13 @@ impl Db {
         conn.execute(
             r#"
             INSERT INTO events (
-                id, name, slug, folder_name, description, storage_target_id, access_code_hash,
-                moderation_mode, duplicate_mode, allow_videos, max_file_size_mb, max_uploads_per_event,
-                expires_at, keep_local_cache, wall_token, accent_color, is_active, webhook_url, remote_folder_id, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+                id, name, slug, folder_name, description, storage_target_id,
+                storage_connection_id, destination_folder_id, destination_folder_name,
+                access_code_hash, moderation_mode, duplicate_mode, allow_videos,
+                max_file_size_mb, max_uploads_per_event, expires_at, keep_local_cache,
+                allow_guest_view, allow_guest_download, view_token,
+                wall_token, accent_color, is_active, webhook_url, remote_folder_id, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)
             "#,
             params![
                 ev.id,
@@ -368,6 +572,9 @@ impl Db {
                 ev.folder_name,
                 ev.description,
                 ev.storage_target_id,
+                ev.storage_connection_id,
+                ev.destination_folder_id,
+                ev.destination_folder_name,
                 ev.access_code_hash,
                 ev.moderation_mode,
                 ev.duplicate_mode,
@@ -376,6 +583,9 @@ impl Db {
                 ev.max_uploads_per_event,
                 ev.expires_at,
                 ev.keep_local_cache as i64,
+                ev.allow_guest_view as i64,
+                ev.allow_guest_download as i64,
+                ev.view_token,
                 ev.wall_token,
                 ev.accent_color,
                 ev.is_active as i64,
@@ -393,10 +603,12 @@ impl Db {
             r#"
             UPDATE events SET
                 name = ?2, folder_name = ?3, description = ?4, storage_target_id = ?5,
-                access_code_hash = ?6, moderation_mode = ?7, duplicate_mode = ?8,
-                allow_videos = ?9, max_file_size_mb = ?10, max_uploads_per_event = ?11,
-                expires_at = ?12, keep_local_cache = ?13, accent_color = ?14,
-                is_active = ?15, webhook_url = ?16, remote_folder_id = ?17
+                storage_connection_id = ?6, destination_folder_id = ?7, destination_folder_name = ?8,
+                access_code_hash = ?9, moderation_mode = ?10, duplicate_mode = ?11,
+                allow_videos = ?12, max_file_size_mb = ?13, max_uploads_per_event = ?14,
+                expires_at = ?15, keep_local_cache = ?16, allow_guest_view = ?17,
+                allow_guest_download = ?18, accent_color = ?19, is_active = ?20,
+                webhook_url = ?21, remote_folder_id = ?22
             WHERE id = ?1
             "#,
             params![
@@ -405,6 +617,9 @@ impl Db {
                 ev.folder_name,
                 ev.description,
                 ev.storage_target_id,
+                ev.storage_connection_id,
+                ev.destination_folder_id,
+                ev.destination_folder_name,
                 ev.access_code_hash,
                 ev.moderation_mode,
                 ev.duplicate_mode,
@@ -413,6 +628,8 @@ impl Db {
                 ev.max_uploads_per_event,
                 ev.expires_at,
                 ev.keep_local_cache as i64,
+                ev.allow_guest_view as i64,
+                ev.allow_guest_download as i64,
                 ev.accent_color,
                 ev.is_active as i64,
                 ev.webhook_url,
@@ -597,7 +814,8 @@ impl Db {
         &self,
         media_id: &str,
         event_id: &str,
-        storage_target_id: &str,
+        storage_target_id: Option<&str>,
+        storage_connection_id: Option<&str>,
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let existing: i64 = conn.query_row(
@@ -611,8 +829,8 @@ impl Db {
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
-            "INSERT INTO sync_jobs (id, media_id, event_id, storage_target_id, attempts, next_run_at, last_error, status, updated_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, NULL, 'queued', ?5)",
-            params![id, media_id, event_id, storage_target_id, now],
+            "INSERT INTO sync_jobs (id, media_id, event_id, storage_target_id, storage_connection_id, attempts, next_run_at, last_error, status, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, NULL, 'queued', ?6)",
+            params![id, media_id, event_id, storage_target_id, storage_connection_id, now],
         )?;
         Ok(())
     }
@@ -621,7 +839,7 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         let mut stmt = conn.prepare(
-            "SELECT id, media_id, event_id, storage_target_id, attempts, next_run_at, last_error, status, updated_at FROM sync_jobs WHERE status = 'queued' AND next_run_at <= ?1 ORDER BY next_run_at ASC LIMIT ?2",
+            "SELECT id, media_id, event_id, storage_target_id, storage_connection_id, attempts, next_run_at, last_error, status, updated_at FROM sync_jobs WHERE status = 'queued' AND next_run_at <= ?1 ORDER BY next_run_at ASC LIMIT ?2",
         )?;
         let rows = stmt
             .query_map(params![now, limit as i64], |r| {
@@ -630,11 +848,12 @@ impl Db {
                     media_id: r.get(1)?,
                     event_id: r.get(2)?,
                     storage_target_id: r.get(3)?,
-                    attempts: r.get(4)?,
-                    next_run_at: r.get(5)?,
-                    last_error: r.get(6)?,
-                    status: r.get(7)?,
-                    updated_at: r.get(8)?,
+                    storage_connection_id: r.get(4)?,
+                    attempts: r.get(5)?,
+                    next_run_at: r.get(6)?,
+                    last_error: r.get(7)?,
+                    status: r.get(8)?,
+                    updated_at: r.get(9)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -712,6 +931,17 @@ impl Db {
     }
 }
 
+fn table_columns(conn: &Connection, table: &str) -> Result<HashSet<String>> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut cols = HashSet::new();
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        cols.insert(name);
+    }
+    Ok(cols)
+}
+
 fn map_storage_target(r: &rusqlite::Row<'_>) -> rusqlite::Result<StorageTargetRow> {
     Ok(StorageTargetRow {
         id: r.get(0)?,
@@ -725,8 +955,20 @@ fn map_storage_target(r: &rusqlite::Row<'_>) -> rusqlite::Result<StorageTargetRo
     })
 }
 
+fn map_storage_connection(r: &rusqlite::Row<'_>) -> rusqlite::Result<StorageConnectionRow> {
+    Ok(StorageConnectionRow {
+        id: r.get(0)?,
+        provider: r.get(1)?,
+        account_email: r.get(2)?,
+        refresh_token_encrypted: r.get(3)?,
+        selected_folders_json: r.get(4)?,
+        default_folder_id: r.get(5)?,
+        created_at: r.get(6)?,
+    })
+}
+
 fn map_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<EventRow> {
-    let access_code_hash: Option<String> = r.get(6)?;
+    let access_code_hash: Option<String> = r.get(9)?;
     let has_access_code = access_code_hash.is_some();
     Ok(EventRow {
         id: r.get(0)?,
@@ -735,21 +977,27 @@ fn map_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<EventRow> {
         folder_name: r.get(3)?,
         description: r.get(4)?,
         storage_target_id: r.get(5)?,
+        storage_connection_id: r.get(6)?,
+        destination_folder_id: r.get(7)?,
+        destination_folder_name: r.get(8)?,
         access_code_hash,
         has_access_code,
-        moderation_mode: r.get(7)?,
-        duplicate_mode: r.get(8)?,
-        allow_videos: r.get::<_, i64>(9)? != 0,
-        max_file_size_mb: r.get(10)?,
-        max_uploads_per_event: r.get(11)?,
-        expires_at: r.get(12)?,
-        keep_local_cache: r.get::<_, i64>(13)? != 0,
-        wall_token: r.get(14)?,
-        accent_color: r.get(15)?,
-        is_active: r.get::<_, i64>(16)? != 0,
-        webhook_url: r.get(17)?,
-        remote_folder_id: r.get(18)?,
-        created_at: r.get(19)?,
+        moderation_mode: r.get(10)?,
+        duplicate_mode: r.get(11)?,
+        allow_videos: r.get::<_, i64>(12)? != 0,
+        max_file_size_mb: r.get(13)?,
+        max_uploads_per_event: r.get(14)?,
+        expires_at: r.get(15)?,
+        keep_local_cache: r.get::<_, i64>(16)? != 0,
+        allow_guest_view: r.get::<_, i64>(17)? != 0,
+        allow_guest_download: r.get::<_, i64>(18)? != 0,
+        view_token: r.get(19)?,
+        wall_token: r.get(20)?,
+        accent_color: r.get(21)?,
+        is_active: r.get::<_, i64>(22)? != 0,
+        webhook_url: r.get(23)?,
+        remote_folder_id: r.get(24)?,
+        created_at: r.get(25)?,
     })
 }
 
@@ -794,6 +1042,9 @@ mod tests {
             folder_name: "Wedding_2026".into(),
             description: "Share pics".into(),
             storage_target_id: None,
+            storage_connection_id: None,
+            destination_folder_id: None,
+            destination_folder_name: None,
             access_code_hash: None,
             has_access_code: false,
             moderation_mode: "auto_approve".into(),
@@ -803,6 +1054,9 @@ mod tests {
             max_uploads_per_event: None,
             expires_at: None,
             keep_local_cache: true,
+            allow_guest_view: false,
+            allow_guest_download: false,
+            view_token: "view123".into(),
             wall_token: "tok123".into(),
             accent_color: "#007AFF".into(),
             is_active: true,
@@ -813,6 +1067,7 @@ mod tests {
         db.insert_event(&ev).unwrap();
         assert_eq!(db.list_events().unwrap().len(), 1);
         assert!(db.get_event_by_slug("wedding-2026").unwrap().is_some());
+        assert!(db.get_event_by_view_token("view123").unwrap().is_some());
 
         let m = MediaItemRow {
             id: "m1".into(),
@@ -835,10 +1090,22 @@ mod tests {
             remote_file_id: None,
             remote_web_url: None,
             sync_error: None,
-            created_at: now,
+            created_at: now.clone(),
         };
         db.insert_media_item(&m).unwrap();
         assert!(db.has_duplicate_hash("ev1", "deadbeef").unwrap());
         assert_eq!(db.list_media_for_event("ev1", Some("approved"), false).unwrap().len(), 1);
+
+        let conn_row = StorageConnectionRow {
+            id: "sc1".into(),
+            provider: "gdrive".into(),
+            account_email: "user@gmail.com".into(),
+            refresh_token_encrypted: "enc_tok".into(),
+            selected_folders_json: "[]".into(),
+            default_folder_id: "".into(),
+            created_at: now,
+        };
+        db.upsert_storage_connection(&conn_row).unwrap();
+        assert_eq!(db.list_storage_connections().unwrap().len(), 1);
     }
 }

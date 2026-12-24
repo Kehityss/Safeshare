@@ -1,8 +1,8 @@
 [package]
-name = "safeshare"
-version = "0.1.0"
+name = "picpool"
+version = "0.2.0"
 edition = "2024"
-description = "Self-hosted blind event photo & video dropbox with OneDrive, Google Drive, S3, and Apple iOS Glass UI"
+description = "Picpool — Self-hosted blind event photo & video dropbox with OAuth Google Drive & OneDrive folder picker, S3, and Apple iOS Glass UI"
 
 [dependencies]
 anyhow = "1"

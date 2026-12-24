@@ -9,9 +9,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const sb = getSupabaseAdmin();
-  const [{ data: events }, { data: targets }, { data: media }] = await Promise.all([
+  const [{ data: events }, { data: targets }, { data: connections }, { data: media }] = await Promise.all([
     sb.from('events').select('*').order('created_at', { ascending: false }),
     sb.from('storage_targets').select('id, name, kind, is_default'),
+    sb.from('storage_connections').select('id, provider, account_email'),
     sb.from('media_items').select('event_id, status, size_bytes'),
   ]);
 
@@ -20,8 +21,16 @@ export async function GET(req: NextRequest) {
 
   const list = (events || []).map((ev) => {
     const evMedia = (media || []).filter((m) => m.event_id === ev.id);
-    const resolved =
-      (targets || []).find((t) => t.id === ev.storage_target_id) || defaultTarget;
+    const conn = ev.storage_connection_id
+      ? (connections || []).find((c) => c.id === ev.storage_connection_id)
+      : null;
+    const resolved = conn
+      ? {
+          id: conn.id,
+          name: ev.destination_folder_name || conn.account_email,
+          kind: conn.provider,
+        }
+      : (targets || []).find((t) => t.id === ev.storage_target_id) || defaultTarget;
     return {
       ...ev,
       has_access_code: Boolean(ev.access_code_hash),
@@ -32,8 +41,12 @@ export async function GET(req: NextRequest) {
         : null,
       share_mode: ev.share_mode || 'upload_only',
       allow_download: ev.allow_download ?? true,
+      allow_guest_view: Boolean(ev.allow_guest_view),
+      allow_guest_download: Boolean(ev.allow_guest_download),
       share_token: ev.share_token,
+      view_token: ev.view_token,
       share_url: `${baseUrl}/e/${ev.slug}`,
+      view_url: ev.view_token ? `${baseUrl}/v/${ev.view_token}` : `${baseUrl}/e/${ev.slug}`,
       drive_share_url: ev.share_token ? `${baseUrl}/s/${ev.share_token}` : `${baseUrl}/e/${ev.slug}`,
       wall_url: `${baseUrl}/wall/${ev.slug}?token=${ev.wall_token}`,
       stats: {
@@ -57,12 +70,17 @@ export async function POST(req: NextRequest) {
     folder_name?: string;
     description?: string;
     storage_target_id?: string | null;
+    storage_connection_id?: string | null;
+    destination_folder_id?: string | null;
+    destination_folder_name?: string | null;
     access_code?: string | null;
     moderation_mode?: string;
     duplicate_mode?: string;
     allow_videos?: boolean;
     max_file_size_mb?: number;
     keep_local_cache?: boolean;
+    allow_guest_view?: boolean;
+    allow_guest_download?: boolean;
     accent_color?: string;
   };
   const name = (body.name || '').trim();
@@ -79,6 +97,9 @@ export async function POST(req: NextRequest) {
     folder_name: sanitizeFolderName(body.folder_name || name),
     description: (body.description || '').trim(),
     storage_target_id: body.storage_target_id || null,
+    storage_connection_id: body.storage_connection_id || null,
+    destination_folder_id: body.destination_folder_id || null,
+    destination_folder_name: body.destination_folder_name || null,
     access_code_hash: body.access_code?.trim() ? hashPin(body.access_code.trim()) : null,
     moderation_mode:
       body.moderation_mode === 'require_approval' ? 'require_approval' : 'auto_approve',
@@ -88,8 +109,11 @@ export async function POST(req: NextRequest) {
     keep_supabase_cache: body.keep_local_cache ?? true,
     wall_token: crypto.randomBytes(16).toString('hex'),
     share_token: crypto.randomBytes(12).toString('hex'),
+    view_token: crypto.randomBytes(16).toString('hex'),
     share_mode: 'upload_only',
     allow_download: true,
+    allow_guest_view: Boolean(body.allow_guest_view),
+    allow_guest_download: Boolean(body.allow_guest_download),
     accent_color: body.accent_color || '#007AFF',
     is_active: true,
   };

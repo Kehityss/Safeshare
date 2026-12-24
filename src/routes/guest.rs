@@ -46,6 +46,12 @@ pub async fn get_public_event(
         true
     };
 
+    let view_url = if ev.allow_guest_view && !ev.view_token.is_empty() {
+        Some(format!("/v/{}", ev.view_token))
+    } else {
+        None
+    };
+
     Json(serde_json::json!({
         "name": ev.name,
         "slug": ev.slug,
@@ -58,6 +64,9 @@ pub async fn get_public_event(
         "is_expired": is_expired,
         "accent_color": ev.accent_color,
         "moderation_mode": ev.moderation_mode,
+        "allow_guest_view": ev.allow_guest_view,
+        "allow_guest_download": ev.allow_guest_download,
+        "view_url": view_url,
     }))
     .into_response()
 }

@@ -1,4 +1,4 @@
-# Safeshare Design System (Apple iOS Glass Principles)
+# Picpool Design System (Apple iOS Glass Principles)
 
 ## 1. Visual Archetype & Philosophy
 - **Archetype:** Apple iOS Liquid Glass / Human Interface Guidelines (translucent layered materials, optical depth, continuous squircle curves, clean system typography, effortless one-thumb mobile ergonomics).

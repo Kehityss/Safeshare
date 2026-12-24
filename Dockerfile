@@ -19,10 +19,10 @@ RUN cargo build --release
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
-COPY --from=rust-builder /app/target/release/safeshare /usr/local/bin/safeshare
+COPY --from=rust-builder /app/target/release/picpool /usr/local/bin/picpool
 ENV HOST=0.0.0.0
 ENV PORT=8080
 ENV DATA_DIR=/data
 VOLUME ["/data"]
 EXPOSE 8080
-CMD ["safeshare"]
+CMD ["picpool"]

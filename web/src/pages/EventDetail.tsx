@@ -2,14 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  Check,
   CheckCircle2,
   Code2,
   Download,
+  Eye,
   Heart,
   RefreshCw,
   ShieldAlert,
   Trash2,
   Tv,
+  Upload,
   Video,
   XCircle,
 } from 'lucide-react';
@@ -35,6 +38,22 @@ export default function EventDetail() {
   const [deleteTarget, setDeleteTarget] = useState<MediaItem | null>(null);
   const [deleteRemote, setDeleteRemote] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState<string | null>(null);
+
+  const copyShare = (key: string, url: string) => {
+    navigator.clipboard.writeText(url);
+    setCopiedLink(key);
+    setTimeout(() => setCopiedLink(null), 1500);
+  };
+
+  const patchGuestFlags = async (patch: { allow_guest_view?: boolean; allow_guest_download?: boolean }) => {
+    if (!id) return;
+    await apiFetch(`/api/admin/events/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    await loadData();
+  };
 
   const loadData = async () => {
     if (!id) return;
@@ -109,40 +128,94 @@ export default function EventDetail() {
 
   return (
     <div className="space-y-5">
-      <GlassCard strong className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <Link
-            to="/admin"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#007AFF] hover:underline"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Events</span>
-          </Link>
-          <h1 className="text-2xl font-bold tracking-[-0.025em]">{event.name}</h1>
-          <p className="text-xs text-slate-500 tabular-nums">
-            {event.stats.total_media} items · {formatBytes(event.stats.total_bytes)}
-          </p>
+      <GlassCard strong className="p-5 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <Link
+              to="/admin"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#007AFF] hover:underline"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Events</span>
+            </Link>
+            <h1 className="text-2xl font-bold tracking-[-0.025em]">{event.name}</h1>
+            <p className="text-xs text-slate-500 tabular-nums">
+              {event.stats.total_media} items · {formatBytes(event.stats.total_bytes)}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <IconPillButton title="Zoho Embed" onClick={() => setEmbedOpen(true)}>
+              <Code2 className="w-4 h-4" />
+            </IconPillButton>
+            <IconPillButton title="Retry Sync" onClick={retrySyncs}>
+              <RefreshCw className="w-4 h-4" />
+            </IconPillButton>
+            <a href={`/wall/${event.slug}?token=${event.wall_token}`} target="_blank" rel="noreferrer">
+              <PillButton variant="secondary" className="!h-10 text-xs">
+                <Tv className="w-4 h-4" />
+                <span>Wall</span>
+              </PillButton>
+            </a>
+            <a href={`/api/admin/events/${event.id}/zip?scope=approved`}>
+              <PillButton className="!h-10 text-xs">
+                <Download className="w-4 h-4" />
+                <span>ZIP</span>
+              </PillButton>
+            </a>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <IconPillButton title="Zoho Embed" onClick={() => setEmbedOpen(true)}>
-            <Code2 className="w-4 h-4" />
-          </IconPillButton>
-          <IconPillButton title="Retry Sync" onClick={retrySyncs}>
-            <RefreshCw className="w-4 h-4" />
-          </IconPillButton>
-          <a href={`/wall/${event.slug}?token=${event.wall_token}`} target="_blank" rel="noreferrer">
-            <PillButton variant="secondary" className="!h-10 text-xs">
-              <Tv className="w-4 h-4" />
-              <span>Wall</span>
+        <div className="pt-3 border-t border-slate-900/6 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-700">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={event.allow_guest_view}
+                onChange={(e) =>
+                  patchGuestFlags({
+                    allow_guest_view: e.target.checked,
+                    ...(e.target.checked ? {} : { allow_guest_download: false }),
+                  })
+                }
+                className="w-4 h-4 accent-[#007AFF]"
+              />
+              <span>Allow guests to view all event photos</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={event.allow_guest_download}
+                disabled={!event.allow_guest_view}
+                onChange={(e) => patchGuestFlags({ allow_guest_download: e.target.checked })}
+                className="w-4 h-4 accent-[#007AFF] disabled:opacity-40"
+              />
+              <span className={event.allow_guest_view ? '' : 'text-slate-400'}>
+                Allow guests to download photos
+              </span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <PillButton
+              variant="secondary"
+              className="!h-9 px-3 text-xs"
+              onClick={() => copyShare('upload', `${window.location.origin}/e/${event.slug}`)}
+            >
+              {copiedLink === 'upload' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Upload className="w-3.5 h-3.5" />}
+              <span>{copiedLink === 'upload' ? 'Copied Upload Link' : 'Upload Link'}</span>
             </PillButton>
-          </a>
-          <a href={`/api/admin/events/${event.id}/zip?scope=approved`}>
-            <PillButton className="!h-10 text-xs">
-              <Download className="w-4 h-4" />
-              <span>ZIP</span>
-            </PillButton>
-          </a>
+            {event.allow_guest_view && (
+              <PillButton
+                variant="secondary"
+                className="!h-9 px-3 text-xs"
+                onClick={() => copyShare('view', `${window.location.origin}/v/${event.view_token}`)}
+              >
+                {copiedLink === 'view' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Eye className="w-3.5 h-3.5 text-emerald-600" />}
+                <span>{copiedLink === 'view' ? 'Copied View Link' : 'View Gallery Link'}</span>
+              </PillButton>
+            )}
+          </div>
         </div>
       </GlassCard>
 

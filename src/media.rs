@@ -140,16 +140,80 @@ pub fn resolve_storage_target_for_event(
     state: &AppState,
     event: &EventRow,
 ) -> Result<Option<(String, String, StorageConfig)>> {
+    if let Some((_, _, kind, cfg)) =
+        resolve_storage_for_event_parts(&state.config, &state.db, event)?
+    {
+        return Ok(Some((
+            event
+                .storage_target_id
+                .clone()
+                .or_else(|| event.storage_connection_id.clone())
+                .unwrap_or_default(),
+            kind,
+            cfg,
+        )));
+    }
+    Ok(None)
+}
+
+pub fn resolve_storage_for_event_parts(
+    app_cfg: &crate::config::AppConfig,
+    db: &crate::db::Db,
+    event: &EventRow,
+) -> Result<Option<(Option<String>, Option<String>, String, StorageConfig)>> {
+    if let Some(cid) = event.storage_connection_id.as_deref() {
+        if let Some(conn) = db.get_storage_connection(cid)? {
+            let refresh_token =
+                crypto::decrypt_json_secret(&app_cfg.master_key, &conn.refresh_token_encrypted)?;
+            let parent_id = event
+                .destination_folder_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    if conn.default_folder_id.trim().is_empty() {
+                        None
+                    } else {
+                        Some(conn.default_folder_id.as_str())
+                    }
+                })
+                .unwrap_or("root")
+                .to_string();
+
+            let cfg = match conn.provider.as_str() {
+                "gdrive" => StorageConfig::Gdrive {
+                    auth_mode: "oauth".into(),
+                    service_account_json: String::new(),
+                    client_id: app_cfg.google_client_id.clone(),
+                    client_secret: app_cfg.google_client_secret.clone(),
+                    refresh_token,
+                    parent_folder_id: parent_id,
+                },
+                "onedrive" => StorageConfig::OnedriveGraph {
+                    client_id: app_cfg.microsoft_client_id.clone(),
+                    tenant_id: app_cfg.microsoft_tenant_id.clone(),
+                    client_secret: app_cfg.microsoft_client_secret.clone(),
+                    refresh_token,
+                    drive_user_id: String::new(),
+                    root_folder_id: parent_id,
+                    root_folder_path: String::new(),
+                },
+                other => return Err(anyhow!("Unsupported storage connection provider: {other}")),
+            };
+            let kind = cfg.kind_str().to_string();
+            return Ok(Some((None, Some(conn.id), kind, cfg)));
+        }
+    }
+
     let row = if let Some(tid) = event.storage_target_id.as_deref() {
-        state.db.get_storage_target(tid)?
+        db.get_storage_target(tid)?
     } else {
-        state.db.get_default_storage_target()?
+        db.get_default_storage_target()?
     };
 
     if let Some(target) = row {
-        let dec = crypto::decrypt_json_secret(&state.config.master_key, &target.config_json_enc)?;
+        let dec = crypto::decrypt_json_secret(&app_cfg.master_key, &target.config_json_enc)?;
         let cfg: StorageConfig = serde_json::from_str(&dec)?;
-        Ok(Some((target.id, target.kind, cfg)))
+        Ok(Some((Some(target.id), None, target.kind, cfg)))
     } else {
         Ok(None)
     }
@@ -164,8 +228,8 @@ pub async fn deliver_or_enqueue_media(
         return Ok(());
     }
 
-    let resolved = resolve_storage_target_for_event(state, event)?;
-    let (target_id, kind, cfg) = match resolved {
+    let resolved = resolve_storage_for_event_parts(&state.config, &state.db, event)?;
+    let (target_id_opt, conn_id_opt, kind, cfg) = match resolved {
         Some(v) => v,
         None => {
             // Built-in local fallback: ./data/uploads/<EventFolder>/<stored_filename>
@@ -239,9 +303,12 @@ pub async fn deliver_or_enqueue_media(
     }
 
     // Cloud backends: enqueue background sync job so guest upload returns immediately
-    state
-        .db
-        .enqueue_sync_job(&media.id, &event.id, &target_id)?;
+    state.db.enqueue_sync_job(
+        &media.id,
+        &event.id,
+        target_id_opt.as_deref(),
+        conn_id_opt.as_deref(),
+    )?;
     state.sync_notify.notify_one();
     trigger_webhook_if_configured(state, event, media);
     Ok(())

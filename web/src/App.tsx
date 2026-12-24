@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import GuestUpload from './pages/GuestUpload';
+import GuestView from './pages/GuestView';
 import AdminLogin from './pages/AdminLogin';
 import AdminLayout from './pages/AdminLayout';
 import EventsPage from './pages/EventsPage';
@@ -13,6 +14,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Navigate to="/admin" replace />} />
         <Route path="/e/:slug" element={<GuestUpload />} />
+        <Route path="/v/:viewToken" element={<GuestView />} />
         <Route path="/wall/:slug" element={<WallPage />} />
         <Route path="/admin/login" element={<AdminLogin />} />
         <Route path="/admin" element={<AdminLayout />}>

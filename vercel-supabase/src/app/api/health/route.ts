@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
 
 export async function GET() {
-  return NextResponse.json({ ok: true, service: 'safeshare-vercel-supabase' });
+  return NextResponse.json({ ok: true, service: 'picpool-vercel-supabase' });
 }

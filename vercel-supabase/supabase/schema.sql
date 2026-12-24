@@ -13,6 +13,16 @@ create table if not exists public.storage_targets (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.storage_connections (
+  id uuid primary key default gen_random_uuid(),
+  provider text not null check (provider in ('gdrive', 'onedrive', 's3', 'manual_api')),
+  account_email text not null default '',
+  refresh_token_encrypted text not null default '',
+  selected_folders_json jsonb not null default '[]'::jsonb,
+  default_folder_id text not null default '',
+  created_at timestamptz not null default now()
+);
+
 create table if not exists public.events (
   id uuid primary key default gen_random_uuid(),
   name text not null,
@@ -20,6 +30,9 @@ create table if not exists public.events (
   folder_name text not null,
   description text not null default '',
   storage_target_id uuid references public.storage_targets(id) on delete set null,
+  storage_connection_id uuid references public.storage_connections(id) on delete set null,
+  destination_folder_id text,
+  destination_folder_name text,
   access_code_hash text,
   moderation_mode text not null default 'auto_approve' check (moderation_mode in ('auto_approve', 'require_approval')),
   duplicate_mode text not null default 'flag' check (duplicate_mode in ('flag', 'reject')),
@@ -33,7 +46,10 @@ create table if not exists public.events (
   is_active boolean not null default true,
   share_mode text not null default 'upload_only' check (share_mode in ('upload_only', 'viewer', 'editor')),
   allow_download boolean not null default true,
+  allow_guest_view boolean not null default false,
+  allow_guest_download boolean not null default false,
   share_token text unique,
+  view_token text unique,
   webhook_url text,
   remote_folder_id text,
   created_at timestamptz not null default now()
@@ -77,6 +93,7 @@ create index if not exists idx_media_event_status on public.media_items(event_id
 -- Strict Privacy: Enable RLS with NO public anon policies so guests can NEVER query media_items directly.
 -- All API operations run server-side using SUPABASE_SERVICE_ROLE_KEY.
 alter table public.storage_targets enable row level security;
+alter table public.storage_connections enable row level security;
 alter table public.events enable row level security;
 alter table public.media_items enable row level security;
 

@@ -45,7 +45,7 @@ export default function SharedPortalPage() {
         <header className="ios-glass-strong rounded-full px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <SafeshareLogo size={34} />
-            <span className="font-bold text-base tracking-[-0.02em]">Safeshare</span>
+            <span className="font-bold text-base tracking-[-0.02em]">Picpool</span>
             {email && <span className="hidden sm:inline text-xs text-slate-500">· {email}</span>}
           </div>
           <div className="flex items-center gap-2">

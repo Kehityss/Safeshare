@@ -128,7 +128,7 @@ export default function AdminLoginPage() {
           <div className="flex justify-center">
             <SafeshareLogo size={54} />
           </div>
-          <h1 className="text-2xl font-bold tracking-[-0.025em]">Safeshare</h1>
+          <h1 className="text-2xl font-bold tracking-[-0.025em]">Picpool</h1>
         </div>
 
         <button

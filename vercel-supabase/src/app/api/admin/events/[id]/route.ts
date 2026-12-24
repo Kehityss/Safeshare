@@ -22,7 +22,20 @@ export async function GET(
     .eq('event_id', ev.id);
 
   let resolvedStorage = null;
-  if (ev.storage_target_id) {
+  if (ev.storage_connection_id) {
+    const { data: conn } = await sb
+      .from('storage_connections')
+      .select('id, provider, account_email')
+      .eq('id', ev.storage_connection_id)
+      .maybeSingle();
+    if (conn) {
+      resolvedStorage = {
+        id: conn.id,
+        name: ev.destination_folder_name || conn.account_email,
+        kind: conn.provider,
+      };
+    }
+  } else if (ev.storage_target_id) {
     const { data: st } = await sb
       .from('storage_targets')
       .select('id, name, kind')
@@ -49,8 +62,12 @@ export async function GET(
       resolved_storage: resolvedStorage,
       share_mode: ev.share_mode || 'upload_only',
       allow_download: ev.allow_download ?? true,
+      allow_guest_view: Boolean(ev.allow_guest_view),
+      allow_guest_download: Boolean(ev.allow_guest_download),
       share_token: ev.share_token,
+      view_token: ev.view_token,
       share_url: `${baseUrl}/e/${ev.slug}`,
+      view_url: ev.view_token ? `${baseUrl}/v/${ev.view_token}` : `${baseUrl}/e/${ev.slug}`,
       drive_share_url: ev.share_token ? `${baseUrl}/s/${ev.share_token}` : `${baseUrl}/e/${ev.slug}`,
       wall_url: `${baseUrl}/wall/${ev.slug}?token=${ev.wall_token}`,
       stats: {
@@ -82,9 +99,32 @@ export async function PATCH(
     patch.share_mode = body.share_mode;
   }
   if (typeof body.allow_download === 'boolean') patch.allow_download = body.allow_download;
+  if (typeof body.allow_guest_view === 'boolean') patch.allow_guest_view = body.allow_guest_view;
+  if (typeof body.allow_guest_download === 'boolean') patch.allow_guest_download = body.allow_guest_download;
   if (body.storage_target_id !== undefined) {
     patch.storage_target_id = body.storage_target_id || null;
     patch.remote_folder_id = null;
+  }
+  if (body.clear_storage_target === true) {
+    patch.storage_target_id = null;
+    patch.remote_folder_id = null;
+  }
+  if (body.storage_connection_id !== undefined) {
+    patch.storage_connection_id = body.storage_connection_id || null;
+    patch.remote_folder_id = null;
+  }
+  if (body.clear_storage_connection === true) {
+    patch.storage_connection_id = null;
+    patch.destination_folder_id = null;
+    patch.destination_folder_name = null;
+    patch.remote_folder_id = null;
+  }
+  if (body.destination_folder_id !== undefined) {
+    patch.destination_folder_id = body.destination_folder_id || null;
+    patch.remote_folder_id = null;
+  }
+  if (body.destination_folder_name !== undefined) {
+    patch.destination_folder_name = body.destination_folder_name || null;
   }
   if (typeof body.access_code === 'string' && body.access_code.trim()) {
     patch.access_code_hash = hashPin(body.access_code.trim());

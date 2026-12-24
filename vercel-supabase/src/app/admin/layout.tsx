@@ -53,7 +53,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <div className="max-w-6xl mx-auto ios-glass-strong rounded-full px-3 sm:px-4 h-14 flex items-center justify-between gap-4">
           <Link href="/admin" className="flex items-center gap-2.5 pl-1">
             <SafeshareLogo size={34} />
-            <span className="font-bold text-base tracking-[-0.02em]">Safeshare</span>
+            <span className="font-bold text-base tracking-[-0.02em]">Picpool</span>
           </Link>
 
           <nav className="hidden sm:flex items-center gap-1 p-1 rounded-full bg-slate-900/[0.05]">

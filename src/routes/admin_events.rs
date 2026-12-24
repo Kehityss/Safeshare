@@ -26,6 +26,9 @@ pub struct CreateEventReq {
     pub folder_name: Option<String>,
     pub description: Option<String>,
     pub storage_target_id: Option<String>,
+    pub storage_connection_id: Option<String>,
+    pub destination_folder_id: Option<String>,
+    pub destination_folder_name: Option<String>,
     pub access_code: Option<String>,
     pub moderation_mode: Option<String>,
     pub duplicate_mode: Option<String>,
@@ -34,6 +37,8 @@ pub struct CreateEventReq {
     pub max_uploads_per_event: Option<i64>,
     pub expires_at: Option<String>,
     pub keep_local_cache: Option<bool>,
+    pub allow_guest_view: Option<bool>,
+    pub allow_guest_download: Option<bool>,
     pub accent_color: Option<String>,
     pub webhook_url: Option<String>,
 }
@@ -45,6 +50,10 @@ pub struct UpdateEventReq {
     pub description: Option<String>,
     pub storage_target_id: Option<String>,
     pub clear_storage_target: Option<bool>,
+    pub storage_connection_id: Option<String>,
+    pub clear_storage_connection: Option<bool>,
+    pub destination_folder_id: Option<String>,
+    pub destination_folder_name: Option<String>,
     pub access_code: Option<String>,
     pub clear_access_code: Option<bool>,
     pub moderation_mode: Option<String>,
@@ -56,6 +65,8 @@ pub struct UpdateEventReq {
     pub expires_at: Option<String>,
     pub clear_expires_at: Option<bool>,
     pub keep_local_cache: Option<bool>,
+    pub allow_guest_view: Option<bool>,
+    pub allow_guest_download: Option<bool>,
     pub accent_color: Option<String>,
     pub is_active: Option<bool>,
     pub webhook_url: Option<String>,
@@ -84,13 +95,24 @@ pub struct WallQuery {
 
 fn serialize_event_with_stats(state: &AppState, ev: &EventRow) -> serde_json::Value {
     let (total, pending, bytes) = state.db.count_event_media(&ev.id).unwrap_or((0, 0, 0));
-    let target_name = ev
-        .storage_target_id
-        .as_deref()
-        .and_then(|id| state.db.get_storage_target(id).ok().flatten())
-        .or_else(|| state.db.get_default_storage_target().ok().flatten())
-        .map(|t| serde_json::json!({ "id": t.id, "name": t.name, "kind": t.kind }));
+    let target_name = if let Some(cid) = ev.storage_connection_id.as_deref() {
+        state.db.get_storage_connection(cid).ok().flatten().map(|c| {
+            let label = ev
+                .destination_folder_name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&c.account_email);
+            serde_json::json!({ "id": c.id, "name": label, "kind": c.provider })
+        })
+    } else {
+        ev.storage_target_id
+            .as_deref()
+            .and_then(|id| state.db.get_storage_target(id).ok().flatten())
+            .or_else(|| state.db.get_default_storage_target().ok().flatten())
+            .map(|t| serde_json::json!({ "id": t.id, "name": t.name, "kind": t.kind }))
+    };
 
+    let base = state.config.public_url.trim_end_matches('/');
     serde_json::json!({
         "id": ev.id,
         "name": ev.name,
@@ -98,6 +120,9 @@ fn serialize_event_with_stats(state: &AppState, ev: &EventRow) -> serde_json::Va
         "folder_name": ev.folder_name,
         "description": ev.description,
         "storage_target_id": ev.storage_target_id,
+        "storage_connection_id": ev.storage_connection_id,
+        "destination_folder_id": ev.destination_folder_id,
+        "destination_folder_name": ev.destination_folder_name,
         "resolved_storage": target_name,
         "has_access_code": ev.has_access_code,
         "moderation_mode": ev.moderation_mode,
@@ -107,13 +132,17 @@ fn serialize_event_with_stats(state: &AppState, ev: &EventRow) -> serde_json::Va
         "max_uploads_per_event": ev.max_uploads_per_event,
         "expires_at": ev.expires_at,
         "keep_local_cache": ev.keep_local_cache,
+        "allow_guest_view": ev.allow_guest_view,
+        "allow_guest_download": ev.allow_guest_download,
+        "view_token": ev.view_token,
         "wall_token": ev.wall_token,
         "accent_color": ev.accent_color,
         "is_active": ev.is_active,
         "webhook_url": ev.webhook_url,
         "created_at": ev.created_at,
-        "share_url": format!("{}/e/{}", state.config.public_url.trim_end_matches('/'), ev.slug),
-        "wall_url": format!("{}/wall/{}?token={}", state.config.public_url.trim_end_matches('/'), ev.slug, ev.wall_token),
+        "share_url": format!("{base}/e/{}", ev.slug),
+        "view_url": format!("{base}/v/{}", ev.view_token),
+        "wall_url": format!("{base}/wall/{}?token={}", ev.slug, ev.wall_token),
         "stats": {
             "total_media": total,
             "pending_media": pending,
@@ -182,6 +211,9 @@ pub async fn create_event(
         folder_name,
         description: body.description.unwrap_or_default().trim().to_string(),
         storage_target_id: body.storage_target_id.filter(|s| !s.trim().is_empty()),
+        storage_connection_id: body.storage_connection_id.filter(|s| !s.trim().is_empty()),
+        destination_folder_id: body.destination_folder_id.filter(|s| !s.trim().is_empty()),
+        destination_folder_name: body.destination_folder_name.filter(|s| !s.trim().is_empty()),
         has_access_code: access_code_hash.is_some(),
         access_code_hash,
         moderation_mode: body
@@ -197,6 +229,9 @@ pub async fn create_event(
         max_uploads_per_event: body.max_uploads_per_event.filter(|n| *n > 0),
         expires_at: body.expires_at.filter(|s| !s.trim().is_empty()),
         keep_local_cache: body.keep_local_cache.unwrap_or(true),
+        allow_guest_view: body.allow_guest_view.unwrap_or(false),
+        allow_guest_download: body.allow_guest_download.unwrap_or(false),
+        view_token: crypto::random_hex(16),
         wall_token: crypto::random_hex(16),
         accent_color: body
             .accent_color
@@ -273,6 +308,34 @@ pub async fn update_event(
             ev.storage_target_id = next;
             ev.remote_folder_id = None;
         }
+    }
+    if body.clear_storage_connection.unwrap_or(false) {
+        ev.storage_connection_id = None;
+        ev.destination_folder_id = None;
+        ev.destination_folder_name = None;
+        ev.remote_folder_id = None;
+    } else if let Some(cid) = body.storage_connection_id {
+        let next = if cid.trim().is_empty() { None } else { Some(cid) };
+        if next != ev.storage_connection_id {
+            ev.storage_connection_id = next;
+            ev.remote_folder_id = None;
+        }
+    }
+    if let Some(fid) = body.destination_folder_id {
+        let next = if fid.trim().is_empty() { None } else { Some(fid) };
+        if next != ev.destination_folder_id {
+            ev.destination_folder_id = next;
+            ev.remote_folder_id = None;
+        }
+    }
+    if let Some(fname) = body.destination_folder_name {
+        ev.destination_folder_name = if fname.trim().is_empty() { None } else { Some(fname) };
+    }
+    if let Some(agv) = body.allow_guest_view {
+        ev.allow_guest_view = agv;
+    }
+    if let Some(agd) = body.allow_guest_download {
+        ev.allow_guest_download = agd;
     }
     if body.clear_access_code.unwrap_or(false) {
         ev.access_code_hash = None;

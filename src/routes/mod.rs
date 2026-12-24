@@ -1,8 +1,10 @@
 pub mod admin_auth;
 pub mod admin_events;
 pub mod admin_media;
+pub mod admin_oauth;
 pub mod admin_storage;
 pub mod guest;
+pub mod guest_view;
 
 use crate::state::AppState;
 use axum::{
@@ -33,6 +35,16 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/e/{slug}/upload",
             post(guest::upload_guest_media).layer(DefaultBodyLimit::max(2 * 1024 * 1024 * 1024)),
+        )
+        // Public Guest Read-Only Gallery & Download Proxy
+        .route("/v/{view_token}/media", get(guest_view::list_view_media))
+        .route(
+            "/v/{view_token}/media/{id}/thumb",
+            get(guest_view::serve_view_thumb),
+        )
+        .route(
+            "/v/{view_token}/media/{id}/download",
+            get(guest_view::download_view_media),
         )
         // Wall Feed (Admin or Wall Token)
         .route("/wall/{slug}", get(admin_events::wall_feed))
@@ -78,7 +90,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/admin/storage/gdrive/exchange", post(admin_storage::gdrive_exchange))
         .route("/admin/fs/browse", get(admin_storage::browse_fs))
         .route("/admin/fs/mkdir", post(admin_storage::mkdir_fs))
-        .route("/admin/sync/retry", post(admin_storage::retry_failed_syncs));
+        .route("/admin/sync/retry", post(admin_storage::retry_failed_syncs))
+        // Incremental OAuth Storage Connections & Interactive Folder Picker
+        .route("/storage/connections", get(admin_oauth::list_connections))
+        .route("/storage/connections/{id}", delete(admin_oauth::delete_connection))
+        .route("/storage/{provider}/connect", post(admin_oauth::connect_provider))
+        .route("/storage/{provider}/callback", get(admin_oauth::oauth_callback))
+        .route("/storage/{provider}/folders", get(admin_oauth::list_folders))
+        .route("/storage/{provider}/folders/create", post(admin_oauth::create_folder))
+        .route("/storage/{provider}/folders/select", post(admin_oauth::select_folders));
 
     let cors = build_cors(&state.config.allowed_origins);
     let csp_val = format!("frame-ancestors {}", state.config.frame_ancestors);
@@ -98,7 +118,7 @@ pub fn build_router(state: AppState) -> Router {
 }
 
 async fn health() -> impl IntoResponse {
-    Json(serde_json::json!({ "ok": true, "service": "safeshare" }))
+    Json(serde_json::json!({ "ok": true, "service": "picpool" }))
 }
 
 fn build_cors(origins: &[String]) -> CorsLayer {
@@ -171,12 +191,19 @@ mod tests {
             port: 0,
             data_dir: data_dir.to_path_buf(),
             public_url: "http://localhost:8080".into(),
+            oauth_redirect_base_url: "http://localhost:8080".into(),
             admin_username: "admin".into(),
             admin_password: "secret-password".into(),
             master_key: [9u8; 32],
             allowed_origins: vec!["*".into()],
             frame_ancestors: "'self'".into(),
             webhook_url: None,
+            google_client_id: String::new(),
+            google_client_secret: String::new(),
+            google_drive_scope: "https://www.googleapis.com/auth/drive".into(),
+            microsoft_client_id: String::new(),
+            microsoft_client_secret: String::new(),
+            microsoft_tenant_id: "common".into(),
         };
         let db = Db::open(&cfg.db_path()).unwrap();
         let hash = crypto::hash_password(&cfg.admin_password).unwrap();
@@ -401,5 +428,253 @@ mod tests {
             .unwrap();
         assert_eq!(del_res.status(), StatusCode::OK);
         assert_eq!(std::fs::read_dir(&event_folder).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn guest_view_download_gating_and_no_delete_permission() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(&tmp.path().join("data"));
+        let app = build_router(state.clone());
+
+        let login_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/admin/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"username":"admin","password":"secret-password"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let login_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(login_res.into_body(), 1024 * 64).await.unwrap(),
+        )
+        .unwrap();
+        let admin_tok = login_json["token"].as_str().unwrap().to_string();
+
+        // Create event with default blind mode (allow_guest_view = false)
+        let ev_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/admin/events")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {admin_tok}"))
+                    .body(Body::from(
+                        serde_json::json!({
+                            "name": "Picnic",
+                            "folder_name": "Picnic",
+                            "moderation_mode": "auto_approve"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ev_res.status(), StatusCode::CREATED);
+        let ev_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ev_res.into_body(), 1024 * 64).await.unwrap(),
+        )
+        .unwrap();
+        let event_id = ev_json["event"]["id"].as_str().unwrap().to_string();
+        let slug = ev_json["event"]["slug"].as_str().unwrap().to_string();
+        let view_token = ev_json["event"]["view_token"].as_str().unwrap().to_string();
+        assert_eq!(ev_json["event"]["allow_guest_view"], false);
+        assert_eq!(ev_json["event"]["allow_guest_download"], false);
+
+        // Upload an auto-approved photo
+        let mut png_bytes = Vec::new();
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .unwrap();
+        let boundary = "BOUNDARY_VIEW";
+        let up_body = build_multipart_upload(boundary, "Bob", "pic.png", &png_bytes);
+        let up_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/e/{slug}/upload"))
+                    .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                    .body(Body::from(up_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(up_res.status(), StatusCode::CREATED);
+        let up_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(up_res.into_body(), 1024 * 64).await.unwrap(),
+        )
+        .unwrap();
+        let media_id = up_json["id"].as_str().unwrap().to_string();
+
+        // While allow_guest_view=false, /api/v/{view_token}/media returns 403
+        let blocked_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v/{view_token}/media"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blocked_res.status(), StatusCode::FORBIDDEN);
+
+        // Enable guest view only (download remains disabled)
+        let patch_view = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri(format!("/api/admin/events/{event_id}"))
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {admin_tok}"))
+                    .body(Body::from(r#"{"allow_guest_view":true,"allow_guest_download":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_view.status(), StatusCode::OK);
+
+        let view_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v/{view_token}/media"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(view_res.status(), StatusCode::OK);
+        let view_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(view_res.into_body(), 1024 * 64).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(view_json["items"].as_array().unwrap().len(), 1);
+        assert!(view_json["items"][0]["download_url"].is_null());
+
+        // Download returns 403 while allow_guest_download=false
+        let dl_blocked = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v/{view_token}/media/{media_id}/download"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dl_blocked.status(), StatusCode::FORBIDDEN);
+
+        // Enable guest download
+        let patch_dl = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri(format!("/api/admin/events/{event_id}"))
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {admin_tok}"))
+                    .body(Body::from(r#"{"allow_guest_download":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_dl.status(), StatusCode::OK);
+
+        let dl_ok = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v/{view_token}/media/{media_id}/download"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dl_ok.status(), StatusCode::OK);
+
+        // Unauthenticated DELETE remains 401
+        let unauth_del = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/admin/media/{media_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_del.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn storage_connections_never_leak_encrypted_tokens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(&tmp.path().join("data"));
+        let conn = crate::db::StorageConnectionRow {
+            id: "conn-1".into(),
+            provider: "gdrive".into(),
+            account_email: "host@example.com".into(),
+            refresh_token_encrypted: "super-secret-encrypted-blob".into(),
+            selected_folders_json: serde_json::to_string(&vec![crate::db::SelectedFolder {
+                id: "fld-1".into(),
+                name: "Events".into(),
+                path: "/Events".into(),
+            }])
+            .unwrap(),
+            default_folder_id: "fld-1".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+        };
+        state.db.upsert_storage_connection(&conn).unwrap();
+
+        let app = build_router(state);
+        let login_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/admin/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"username":"admin","password":"secret-password"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let login_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(login_res.into_body(), 1024 * 64).await.unwrap(),
+        )
+        .unwrap();
+        let admin_tok = login_json["token"].as_str().unwrap().to_string();
+
+        let list_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/storage/connections")
+                    .header("authorization", format!("Bearer {admin_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_res.status(), StatusCode::OK);
+        let raw = String::from_utf8(
+            axum::body::to_bytes(list_res.into_body(), 1024 * 64)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(!raw.contains("super-secret-encrypted-blob"));
+        assert!(!raw.contains("refresh_token_encrypted"));
+        assert!(raw.contains("host@example.com"));
     }
 }

@@ -16,7 +16,10 @@ export async function GET(
   const hasAccessCode = Boolean(ev.access_code_hash);
   const unlocked = hasAccessCode ? verifyGuestEventToken(req, slug) : true;
 
-  // Blind response: zero media items or folder paths exposed
+  const viewUrl =
+    ev.allow_guest_view && ev.view_token ? `/v/${encodeURIComponent(ev.view_token)}` : null;
+
+  // Blind response unless admin enabled allow_guest_view; zero folder paths exposed
   return NextResponse.json({
     name: ev.name,
     slug: ev.slug,
@@ -29,5 +32,8 @@ export async function GET(
     is_expired: isExpired,
     accent_color: ev.accent_color,
     moderation_mode: ev.moderation_mode,
+    allow_guest_view: Boolean(ev.allow_guest_view),
+    allow_guest_download: Boolean(ev.allow_guest_download),
+    view_url: viewUrl,
   });
 }

@@ -1,5 +1,6 @@
 pub mod gdrive;
 pub mod local;
+pub mod oauth;
 pub mod onedrive;
 pub mod s3;
 

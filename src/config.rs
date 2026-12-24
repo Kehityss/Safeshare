@@ -7,12 +7,19 @@ pub struct AppConfig {
     pub port: u16,
     pub data_dir: PathBuf,
     pub public_url: String,
+    pub oauth_redirect_base_url: String,
     pub admin_username: String,
     pub admin_password: String,
     pub master_key: [u8; 32],
     pub allowed_origins: Vec<String>,
     pub frame_ancestors: String,
     pub webhook_url: Option<String>,
+    pub google_client_id: String,
+    pub google_client_secret: String,
+    pub google_drive_scope: String,
+    pub microsoft_client_id: String,
+    pub microsoft_client_secret: String,
+    pub microsoft_tenant_id: String,
 }
 
 impl AppConfig {
@@ -34,10 +41,16 @@ impl AppConfig {
 
         let public_url = std::env::var("PUBLIC_URL")
             .unwrap_or_else(|_| format!("http://localhost:{port}"));
+        let oauth_redirect_base_url = std::env::var("OAUTH_REDIRECT_BASE_URL")
+            .ok()
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| public_url.trim_end_matches('/').to_string());
+
         let admin_username =
             std::env::var("ADMIN_USERNAME").unwrap_or_else(|_| "admin".to_string());
         let admin_password = std::env::var("ADMIN_PASSWORD")
-            .unwrap_or_else(|_| "changeme-safeshare".to_string());
+            .unwrap_or_else(|_| "changeme-picpool".to_string());
 
         let master_key = load_or_create_master_key(&data_dir)?;
 
@@ -57,17 +70,39 @@ impl AppConfig {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
+        let google_client_id = std::env::var("GOOGLE_CLIENT_ID").unwrap_or_default().trim().to_string();
+        let google_client_secret = std::env::var("GOOGLE_CLIENT_SECRET").unwrap_or_default().trim().to_string();
+        let google_drive_scope = std::env::var("GOOGLE_DRIVE_SCOPE")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "https://www.googleapis.com/auth/drive".to_string());
+        let microsoft_client_id = std::env::var("MICROSOFT_CLIENT_ID").unwrap_or_default().trim().to_string();
+        let microsoft_client_secret = std::env::var("MICROSOFT_CLIENT_SECRET").unwrap_or_default().trim().to_string();
+        let microsoft_tenant_id = std::env::var("MICROSOFT_TENANT_ID")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "common".to_string());
+
         Ok(Self {
             host,
             port,
             data_dir,
             public_url,
+            oauth_redirect_base_url,
             admin_username,
             admin_password,
             master_key,
             allowed_origins,
             frame_ancestors,
             webhook_url,
+            google_client_id,
+            google_client_secret,
+            google_drive_scope,
+            microsoft_client_id,
+            microsoft_client_secret,
+            microsoft_tenant_id,
         })
     }
 
@@ -89,20 +124,22 @@ impl AppConfig {
 }
 
 fn load_or_create_master_key(data_dir: &std::path::Path) -> Result<[u8; 32]> {
-    if let Ok(raw) = std::env::var("SAFESHARE_MASTER_KEY") {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            if trimmed.len() == 64 {
-                if let Ok(bytes) = hex::decode(trimmed) {
-                    if let Ok(arr) = bytes.try_into() {
-                        return Ok(arr);
+    for var_name in ["TOKEN_ENCRYPTION_KEY", "SAFESHARE_MASTER_KEY"] {
+        if let Ok(raw) = std::env::var(var_name) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                if trimmed.len() == 64 {
+                    if let Ok(bytes) = hex::decode(trimmed) {
+                        if let Ok(arr) = bytes.try_into() {
+                            return Ok(arr);
+                        }
                     }
                 }
+                use sha2::{Digest, Sha256};
+                let mut hasher = Sha256::new();
+                hasher.update(trimmed.as_bytes());
+                return Ok(hasher.finalize().into());
             }
-            use sha2::{Digest, Sha256};
-            let mut hasher = Sha256::new();
-            hasher.update(trimmed.as_bytes());
-            return Ok(hasher.finalize().into());
         }
     }
 

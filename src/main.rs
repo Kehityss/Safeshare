@@ -19,7 +19,7 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "safeshare=info,tower_http=info".into()),
+                .unwrap_or_else(|_| "picpool=info,safeshare=info,tower_http=info".into()),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
@@ -30,7 +30,7 @@ async fn main() -> anyhow::Result<()> {
     db.ensure_default_admin(&cfg.admin_username, &default_hash)?;
 
     let sync_notify = Arc::new(Notify::new());
-    sync_worker::spawn_sync_worker(db.clone(), cfg.master_key, sync_notify.clone());
+    sync_worker::spawn_sync_worker(db.clone(), cfg.clone(), sync_notify.clone());
 
     let state = AppState {
         config: cfg.clone(),
@@ -42,7 +42,7 @@ async fn main() -> anyhow::Result<()> {
     let app = routes::build_router(state);
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
-    info!("Safeshare listening on http://{}", addr);
+    info!("Picpool listening on http://{}", addr);
     info!("Admin panel: {}/admin (user: {})", cfg.public_url, cfg.admin_username);
     axum::serve(listener, app).await?;
     Ok(())

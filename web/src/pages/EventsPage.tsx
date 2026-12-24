@@ -5,37 +5,58 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
   FolderCog,
   FolderPlus,
   MoreVertical,
   Pause,
   Play,
   QrCode,
+  Share2,
   SlidersHorizontal,
   Trash2,
+  Tv,
+  Upload,
 } from 'lucide-react';
-import { AdminEvent, StorageTarget, apiFetch, formatBytes } from '../lib/api';
-import { GlassCard, GlassModal, IconPillButton, PillButton } from '../components/GlassUI';
+import {
+  AdminEvent,
+  StorageConnection,
+  StorageConnectionsResponse,
+  StorageTarget,
+  apiFetch,
+  formatBytes,
+} from '../lib/api';
+import {
+  GlassCard,
+  GlassModal,
+  IconPillButton,
+  PillButton,
+  StatusBadge,
+} from '../components/GlassUI';
 
 export default function EventsPage() {
   const [events, setEvents] = useState<AdminEvent[]>([]);
   const [targets, setTargets] = useState<StorageTarget[]>([]);
+  const [connections, setConnections] = useState<StorageConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [qrEvent, setQrEvent] = useState<AdminEvent | null>(null);
+  const [shareEvent, setShareEvent] = useState<AdminEvent | null>(null);
   const [folderTargetEvent, setFolderTargetEvent] = useState<AdminEvent | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [folderName, setFolderName] = useState('');
-  const [storageTargetId, setStorageTargetId] = useState('');
+  const [destinationChoice, setDestinationChoice] = useState('');
   const [accessCode, setAccessCode] = useState('');
   const [moderationMode, setModerationMode] = useState<'auto_approve' | 'require_approval'>('auto_approve');
   const [duplicateMode, setDuplicateMode] = useState<'flag' | 'reject'>('flag');
   const [allowVideos, setAllowVideos] = useState(true);
   const [keepLocalCache, setKeepLocalCache] = useState(true);
+  const [allowGuestView, setAllowGuestView] = useState(false);
+  const [allowGuestDownload, setAllowGuestDownload] = useState(false);
   const [accentColor, setAccentColor] = useState('#007AFF');
   const [creating, setCreating] = useState(false);
 
@@ -43,12 +64,15 @@ export default function EventsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [evRes, stRes] = await Promise.all([
+      const [evRes, stRes, connRes] = await Promise.all([
         apiFetch<{ events: AdminEvent[] }>('/api/admin/events'),
         apiFetch<{ targets: StorageTarget[] }>('/api/admin/storage'),
+        apiFetch<StorageConnectionsResponse>('/api/storage/connections'),
       ]);
       setEvents(evRes.events);
       setTargets(stRes.targets);
+      setConnections(connRes.connections);
+      setShareEvent((prev) => (prev ? evRes.events.find((e) => e.id === prev.id) || null : null));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed loading events');
     } finally {
@@ -66,15 +90,65 @@ export default function EventsPage() {
     return () => window.removeEventListener('click', close);
   }, [menuOpenId]);
 
-  const changeStorageTarget = async (evId: string, targetId: string) => {
+  const parseDestination = (choice: string) => {
+    if (!choice) {
+      return {
+        storage_target_id: null,
+        storage_connection_id: null,
+        destination_folder_id: null,
+        destination_folder_name: null,
+        clear_storage_target: true,
+        clear_storage_connection: true,
+      };
+    }
+    if (choice.startsWith('conn::')) {
+      const [, cid, fid, fname] = choice.split('::');
+      return {
+        storage_target_id: null,
+        storage_connection_id: cid,
+        destination_folder_id: fid || null,
+        destination_folder_name: fname || null,
+        clear_storage_target: true,
+        clear_storage_connection: false,
+      };
+    }
+    const tid = choice.replace(/^target::/, '');
+    return {
+      storage_target_id: tid,
+      storage_connection_id: null,
+      destination_folder_id: null,
+      destination_folder_name: null,
+      clear_storage_target: false,
+      clear_storage_connection: true,
+    };
+  };
+
+  const currentDestinationValue = (ev: AdminEvent) => {
+    if (ev.storage_connection_id && ev.destination_folder_id) {
+      return `conn::${ev.storage_connection_id}::${ev.destination_folder_id}::${ev.destination_folder_name || ''}`;
+    }
+    if (ev.storage_target_id) return `target::${ev.storage_target_id}`;
+    return '';
+  };
+
+  const changeDestination = async (evId: string, choice: string) => {
+    const parsed = parseDestination(choice);
     await apiFetch(`/api/admin/events/${evId}`, {
       method: 'PATCH',
-      body: JSON.stringify({
-        storage_target_id: targetId || null,
-        clear_storage_target: !targetId,
-      }),
+      body: JSON.stringify(parsed),
     });
     setFolderTargetEvent(null);
+    await loadAll();
+  };
+
+  const patchGuestFlags = async (
+    ev: AdminEvent,
+    patch: { allow_guest_view?: boolean; allow_guest_download?: boolean },
+  ) => {
+    await apiFetch(`/api/admin/events/${ev.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
     await loadAll();
   };
 
@@ -82,17 +156,23 @@ export default function EventsPage() {
     e.preventDefault();
     setCreating(true);
     try {
+      const dest = parseDestination(destinationChoice);
       await apiFetch('/api/admin/events', {
         method: 'POST',
         body: JSON.stringify({
           name,
           folder_name: folderName || name,
-          storage_target_id: storageTargetId || null,
+          storage_target_id: dest.storage_target_id,
+          storage_connection_id: dest.storage_connection_id,
+          destination_folder_id: dest.destination_folder_id,
+          destination_folder_name: dest.destination_folder_name,
           access_code: accessCode || null,
           moderation_mode: moderationMode,
           duplicate_mode: duplicateMode,
           allow_videos: allowVideos,
           keep_local_cache: keepLocalCache,
+          allow_guest_view: allowGuestView,
+          allow_guest_download: allowGuestDownload,
           accent_color: accentColor,
         }),
       });
@@ -100,6 +180,8 @@ export default function EventsPage() {
       setName('');
       setFolderName('');
       setAccessCode('');
+      setAllowGuestView(false);
+      setAllowGuestDownload(false);
       await loadAll();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Create failed');
@@ -122,11 +204,37 @@ export default function EventsPage() {
     await loadAll();
   };
 
-  const copyLink = (id: string, url: string) => {
+  const copyLink = (key: string, url: string) => {
     navigator.clipboard.writeText(url);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1600);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1600);
   };
+
+  const renderDestinationOptions = () => (
+    <>
+      <option value="">Default Storage</option>
+      {connections.some((c) => c.selected_folders.length > 0) && (
+        <optgroup label="Connected Cloud OAuth Folders">
+          {connections.flatMap((c) =>
+            c.selected_folders.map((f) => (
+              <option key={`${c.id}-${f.id}`} value={`conn::${c.id}::${f.id}::${f.name}`}>
+                {c.provider === 'gdrive' ? 'GDrive' : 'OneDrive'} · {f.name} ({c.account_email})
+              </option>
+            )),
+          )}
+        </optgroup>
+      )}
+      {targets.length > 0 && (
+        <optgroup label="Manual / File Explorer Targets">
+          {targets.map((t) => (
+            <option key={t.id} value={`target::${t.id}`}>
+              {t.name} ({t.kind})
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
 
   return (
     <div className="space-y-6">
@@ -138,9 +246,7 @@ export default function EventsPage() {
         </PillButton>
       </div>
 
-      {error && (
-        <GlassCard className="p-4 text-sm text-rose-700">{error}</GlassCard>
-      )}
+      {error && <GlassCard className="p-4 text-sm text-rose-700">{error}</GlassCard>}
 
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -160,6 +266,7 @@ export default function EventsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {events.map((ev) => {
             const guestLink = `${window.location.origin}/e/${ev.slug}`;
+            const viewLink = `${window.location.origin}/v/${ev.view_token}`;
             return (
               <GlassCard key={ev.id} className="p-5 flex flex-col justify-between gap-5">
                 <div className="space-y-3.5">
@@ -192,7 +299,7 @@ export default function EventsPage() {
                       {menuOpenId === ev.id && (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="absolute right-0 top-10 z-40 w-52 ios-glass-strong rounded-[20px] p-1.5 text-xs font-medium text-[#0B1220] shadow-xl"
+                          className="absolute right-0 top-10 z-40 w-56 ios-glass-strong rounded-[20px] p-1.5 text-xs font-medium text-[#0B1220] shadow-xl"
                         >
                           <button
                             type="button"
@@ -209,13 +316,37 @@ export default function EventsPage() {
                             type="button"
                             onClick={() => {
                               setMenuOpenId(null);
-                              copyLink(ev.id, guestLink);
+                              setShareEvent(ev);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                          >
+                            <Share2 className="w-4 h-4 text-[#007AFF]" />
+                            <span>Share & Guest Access</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpenId(null);
+                              copyLink(`up-${ev.id}`, guestLink);
                             }}
                             className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
                           >
                             <Copy className="w-4 h-4 text-slate-600" />
-                            <span>Copy Guest Link</span>
+                            <span>Copy Upload Link</span>
                           </button>
+                          {ev.allow_guest_view && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuOpenId(null);
+                                copyLink(`view-${ev.id}`, viewLink);
+                              }}
+                              className="w-full px-3 py-2.5 rounded-[14px] hover:bg-slate-900/6 flex items-center gap-2.5 cursor-pointer text-left"
+                            >
+                              <Eye className="w-4 h-4 text-emerald-600" />
+                              <span>Copy View Gallery Link</span>
+                            </button>
+                          )}
                           <a
                             href={`/api/admin/events/${ev.id}/zip?scope=approved`}
                             onClick={() => setMenuOpenId(null)}
@@ -263,6 +394,12 @@ export default function EventsPage() {
                     </div>
                   </div>
 
+                  {ev.resolved_storage && (
+                    <p className="text-[11px] font-medium text-slate-500 truncate">
+                      Destination: <span className="text-[#0B1220]">{ev.resolved_storage.name}</span>
+                    </p>
+                  )}
+
                   <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-[18px] bg-white/60 border border-slate-900/5">
                     <div>
                       <span className="text-[11px] font-medium text-slate-500 block">Items</span>
@@ -273,16 +410,48 @@ export default function EventsPage() {
                       <span className="font-bold text-base tabular-nums">{formatBytes(ev.stats.total_bytes)}</span>
                     </div>
                   </div>
+
+                  {/* Clean per-event Guest View & Download toggles */}
+                  <div className="space-y-1.5 text-xs text-slate-700 pt-1">
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <span>Allow guests to view all event photos</span>
+                      <input
+                        type="checkbox"
+                        checked={ev.allow_guest_view}
+                        onChange={(e) =>
+                          patchGuestFlags(ev, {
+                            allow_guest_view: e.target.checked,
+                            ...(e.target.checked ? {} : { allow_guest_download: false }),
+                          })
+                        }
+                        className="w-4 h-4 accent-[#007AFF]"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <span className={ev.allow_guest_view ? '' : 'text-slate-400'}>
+                        Allow guests to download photos
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={ev.allow_guest_download}
+                        disabled={!ev.allow_guest_view}
+                        onChange={(e) =>
+                          patchGuestFlags(ev, { allow_guest_download: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-[#007AFF] disabled:opacity-40"
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 <div className="space-y-2.5 pt-3 border-t border-slate-900/6">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => copyLink(ev.id, guestLink)}
+                      onClick={() => copyLink(`up-${ev.id}`, guestLink)}
                       className="ios-pill-btn flex-1 h-10 px-3.5 rounded-full bg-white/82 hover:bg-white border border-slate-900/8 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      {copiedId === ev.id ? (
+                      {copiedKey === `up-${ev.id}` ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-emerald-600" />
                           <span>Copied</span>
@@ -294,6 +463,9 @@ export default function EventsPage() {
                         </>
                       )}
                     </button>
+                    <IconPillButton title="Share Links" onClick={() => setShareEvent(ev)}>
+                      <Share2 className="w-4 h-4" />
+                    </IconPillButton>
                     <IconPillButton title="QR Code" onClick={() => setQrEvent(ev)}>
                       <QrCode className="w-4 h-4" />
                     </IconPillButton>
@@ -326,6 +498,7 @@ export default function EventsPage() {
         </div>
       )}
 
+      {/* Create Event Modal */}
       <GlassModal open={createOpen} title="New Event Folder" onClose={() => setCreateOpen(false)}>
         <form onSubmit={handleCreate} className="space-y-4">
           <input
@@ -346,14 +519,11 @@ export default function EventsPage() {
               className="ios-input h-11 px-4 rounded-[14px] text-sm font-mono-code"
             />
             <select
-              value={storageTargetId}
-              onChange={(e) => setStorageTargetId(e.target.value)}
+              value={destinationChoice}
+              onChange={(e) => setDestinationChoice(e.target.value)}
               className="ios-input h-11 px-3.5 rounded-[14px] text-sm"
             >
-              <option value="">Default Storage</option>
-              {targets.map((t) => (
-                <option key={t.id} value={t.id}>{t.name}</option>
-              ))}
+              {renderDestinationOptions()}
             </select>
           </div>
 
@@ -411,6 +581,30 @@ export default function EventsPage() {
               />
               <span>Keep local cache for fast ZIP</span>
             </label>
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowGuestView}
+                onChange={(e) => {
+                  setAllowGuestView(e.target.checked);
+                  if (!e.target.checked) setAllowGuestDownload(false);
+                }}
+                className="w-4 h-4 accent-[#007AFF]"
+              />
+              <span>Allow guests to view all event photos</span>
+            </label>
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowGuestDownload}
+                disabled={!allowGuestView}
+                onChange={(e) => setAllowGuestDownload(e.target.checked)}
+                className="w-4 h-4 accent-[#007AFF] disabled:opacity-40"
+              />
+              <span className={allowGuestView ? '' : 'text-slate-400'}>
+                Allow guests to download photos
+              </span>
+            </label>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
@@ -420,6 +614,108 @@ export default function EventsPage() {
         </form>
       </GlassModal>
 
+      {/* Three Clear Share Links Modal */}
+      <GlassModal
+        open={!!shareEvent}
+        title={shareEvent ? `Share — ${shareEvent.name}` : ''}
+        onClose={() => setShareEvent(null)}
+        maxWidth="max-w-lg"
+      >
+        {shareEvent && (
+          <div className="space-y-3.5">
+            {/* 1. Upload Link */}
+            <div className="p-3.5 rounded-[16px] bg-white/75 border border-slate-900/6 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-[#007AFF]" />
+                  <span>1. Upload Link (/e/{shareEvent.slug})</span>
+                </span>
+                <StatusBadge tone="blue">Upload Drop</StatusBadge>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  readOnly
+                  value={`${window.location.origin}/e/${shareEvent.slug}`}
+                  className="ios-input flex-1 h-9 px-3 rounded-full text-xs font-mono-code"
+                />
+                <PillButton
+                  variant="secondary"
+                  className="!h-9 px-3 text-xs"
+                  onClick={() => copyLink(`m-up-${shareEvent.id}`, `${window.location.origin}/e/${shareEvent.slug}`)}
+                >
+                  {copiedKey === `m-up-${shareEvent.id}` ? 'Copied' : 'Copy'}
+                </PillButton>
+              </div>
+            </div>
+
+            {/* 2. View / Gallery Link */}
+            <div className="p-3.5 rounded-[16px] bg-white/75 border border-slate-900/6 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>2. View / Gallery Link (/v/...)</span>
+                </span>
+                <StatusBadge tone={shareEvent.allow_guest_view ? 'success' : 'neutral'}>
+                  {shareEvent.allow_guest_view
+                    ? shareEvent.allow_guest_download
+                      ? 'View + Download'
+                      : 'View Only'
+                    : 'Disabled'}
+                </StatusBadge>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  readOnly
+                  value={`${window.location.origin}/v/${shareEvent.view_token}`}
+                  className="ios-input flex-1 h-9 px-3 rounded-full text-xs font-mono-code"
+                />
+                <PillButton
+                  variant="secondary"
+                  className="!h-9 px-3 text-xs"
+                  onClick={() => copyLink(`m-view-${shareEvent.id}`, `${window.location.origin}/v/${shareEvent.view_token}`)}
+                >
+                  {copiedKey === `m-view-${shareEvent.id}` ? 'Copied' : 'Copy'}
+                </PillButton>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Read-only gallery. Guests can never delete, rename, or moderate photos.
+              </p>
+            </div>
+
+            {/* 3. Live Wall Link */}
+            <div className="p-3.5 rounded-[16px] bg-white/75 border border-slate-900/6 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold flex items-center gap-1.5">
+                  <Tv className="w-3.5 h-3.5 text-purple-600" />
+                  <span>3. Live Wall Link</span>
+                </span>
+                <StatusBadge tone="neutral">Slideshow</StatusBadge>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  readOnly
+                  value={`${window.location.origin}/wall/${shareEvent.slug}?token=${shareEvent.wall_token}`}
+                  className="ios-input flex-1 h-9 px-3 rounded-full text-xs font-mono-code"
+                />
+                <PillButton
+                  variant="secondary"
+                  className="!h-9 px-3 text-xs"
+                  onClick={() =>
+                    copyLink(
+                      `m-wall-${shareEvent.id}`,
+                      `${window.location.origin}/wall/${shareEvent.slug}?token=${shareEvent.wall_token}`,
+                    )
+                  }
+                >
+                  {copiedKey === `m-wall-${shareEvent.id}` ? 'Copied' : 'Copy'}
+                </PillButton>
+              </div>
+            </div>
+          </div>
+        )}
+      </GlassModal>
+
+      {/* Change Storage Destination Modal */}
       <GlassModal
         open={!!folderTargetEvent}
         title={folderTargetEvent ? `Storage Folder — ${folderTargetEvent.name}` : ''}
@@ -429,21 +725,17 @@ export default function EventsPage() {
         {folderTargetEvent && (
           <div className="space-y-3">
             <select
-              defaultValue={folderTargetEvent.storage_target_id || ''}
-              onChange={(e) => changeStorageTarget(folderTargetEvent.id, e.target.value)}
+              defaultValue={currentDestinationValue(folderTargetEvent)}
+              onChange={(e) => changeDestination(folderTargetEvent.id, e.target.value)}
               className="ios-input w-full h-11 px-3.5 rounded-[14px] text-sm"
             >
-              <option value="">Default Storage Target</option>
-              {targets.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.kind})
-                </option>
-              ))}
+              {renderDestinationOptions()}
             </select>
           </div>
         )}
       </GlassModal>
 
+      {/* QR Code Modal */}
       <GlassModal
         open={!!qrEvent}
         title={qrEvent ? qrEvent.name : ''}

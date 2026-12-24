@@ -1,6 +1,6 @@
 import React from 'react';
 
-export function SafeshareLogo({ size = 36 }: { size?: number }) {
+export function PicpoolLogo({ size = 36 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -8,7 +8,7 @@ export function SafeshareLogo({ size = 36 }: { size?: number }) {
       viewBox="0 0 64 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      aria-label="Safeshare logo"
+      aria-label="Picpool logo"
       className="shrink-0 drop-shadow-[0_6px_14px_rgba(0,122,255,0.28)]"
     >
       <defs>
@@ -30,3 +30,5 @@ export function SafeshareLogo({ size = 36 }: { size?: number }) {
     </svg>
   );
 }
+
+export const SafeshareLogo = PicpoolLogo;

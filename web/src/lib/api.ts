@@ -12,6 +12,64 @@ export interface PublicEvent {
   is_expired: boolean;
   accent_color: string;
   moderation_mode: string;
+  allow_guest_view?: boolean;
+  allow_guest_download?: boolean;
+  view_url?: string | null;
+}
+
+export interface SelectedFolder {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface StorageConnection {
+  id: string;
+  provider: 'gdrive' | 'onedrive';
+  account_email: string;
+  selected_folders: SelectedFolder[];
+  default_folder_id: string | null;
+  has_token: boolean;
+  created_at: string;
+}
+
+export interface StorageConnectionsResponse {
+  connections: StorageConnection[];
+  oauth_configured: {
+    gdrive: boolean;
+    onedrive: boolean;
+  };
+}
+
+export interface RemoteFolderItem {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface GuestViewMediaItem {
+  id: string;
+  original_filename: string;
+  media_kind: 'image' | 'video';
+  size_bytes: number;
+  guest_name: string;
+  has_thumb: boolean;
+  created_at: string;
+  thumb_url: string;
+  download_url: string | null;
+}
+
+export interface GuestViewResponse {
+  event: {
+    name: string;
+    slug: string;
+    description: string;
+    accent_color: string;
+    allow_guest_download: boolean;
+    is_active: boolean;
+    upload_url: string;
+  };
+  items: GuestViewMediaItem[];
 }
 
 export interface AdminEvent {
@@ -21,21 +79,28 @@ export interface AdminEvent {
   folder_name: string;
   description: string;
   storage_target_id: string | null;
+  storage_connection_id: string | null;
+  destination_folder_id: string | null;
+  destination_folder_name: string | null;
   resolved_storage: { id: string; name: string; kind: string } | null;
   has_access_code: boolean;
   moderation_mode: 'auto_approve' | 'require_approval';
   duplicate_mode: 'flag' | 'reject';
   allow_videos: boolean;
+  allow_guest_view: boolean;
+  allow_guest_download: boolean;
   max_file_size_mb: number;
   max_uploads_per_event: number | null;
   expires_at: string | null;
   keep_local_cache: boolean;
   wall_token: string;
+  view_token: string;
   accent_color: string;
   is_active: boolean;
   webhook_url: string | null;
   created_at: string;
   share_url: string;
+  view_url: string;
   wall_url: string;
   stats: {
     total_media: number;

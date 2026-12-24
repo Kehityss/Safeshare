@@ -1,5 +1,10 @@
 import { importPKCS8, SignJWT } from 'jose';
 import { decryptSecret, sanitizeFilename, sanitizeFolderName } from './crypto';
+import {
+  mintOAuthAccessToken,
+  OAuthProvider,
+  uploadBytesToOAuthDrive,
+} from './oauth-storage';
 import { getStorageBucket, getSupabaseAdmin } from './supabase';
 
 export type CloudStorageConfig =
@@ -300,6 +305,8 @@ export async function syncMediaItemToTarget(
     id: string;
     folder_name: string;
     storage_target_id: string | null;
+    storage_connection_id?: string | null;
+    destination_folder_id?: string | null;
     remote_folder_id: string | null;
     keep_supabase_cache: boolean;
   },
@@ -314,6 +321,61 @@ export async function syncMediaItemToTarget(
   if (mediaRow.status !== 'approved' || !mediaRow.storage_path) return;
   const sb = getSupabaseAdmin();
   const bucket = getStorageBucket();
+
+  if (eventRow.storage_connection_id) {
+    try {
+      const { data: conn } = await sb
+        .from('storage_connections')
+        .select('*')
+        .eq('id', eventRow.storage_connection_id)
+        .maybeSingle();
+      if (!conn) throw new Error('Connected OAuth drive not found');
+      const provider = conn.provider as OAuthProvider;
+      const accessToken = await mintOAuthAccessToken(
+        provider,
+        decryptSecret(conn.refresh_token_encrypted),
+      );
+      const { data: blob, error: dlErr } = await sb.storage
+        .from(bucket)
+        .download(mediaRow.storage_path);
+      if (dlErr || !blob) throw new Error(dlErr?.message || 'Supabase storage download failed');
+      const bytes = Buffer.from(await blob.arrayBuffer());
+      const res = await uploadBytesToOAuthDrive({
+        provider,
+        accessToken,
+        parentFolderId: eventRow.destination_folder_id || conn.default_folder_id || '',
+        eventFolderName: eventRow.folder_name,
+        cachedRemoteFolderId: eventRow.remote_folder_id,
+        storedFilename: mediaRow.stored_filename,
+        mimeType: mediaRow.mime_type,
+        bytes,
+      });
+      if (res.remoteFolderId && res.remoteFolderId !== eventRow.remote_folder_id) {
+        await sb.from('events').update({ remote_folder_id: res.remoteFolderId }).eq('id', eventRow.id);
+      }
+      const updatePayload: Record<string, unknown> = {
+        sync_status: 'synced',
+        remote_file_id: res.remoteFileId,
+        remote_web_url: res.remoteWebUrl,
+        sync_error: null,
+      };
+      if (!eventRow.keep_supabase_cache) {
+        await sb.storage.from(bucket).remove([mediaRow.storage_path]);
+        updatePayload.storage_path = null;
+      }
+      await sb.from('media_items').update(updatePayload).eq('id', mediaRow.id);
+    } catch (err) {
+      await sb
+        .from('media_items')
+        .update({
+          sync_status: 'failed',
+          sync_error: err instanceof Error ? err.message : 'OAuth cloud sync error',
+        })
+        .eq('id', mediaRow.id);
+    }
+    return;
+  }
+
   const resolved = await resolveEventTargetConfig(eventRow.storage_target_id);
   if (!resolved || resolved.kind === 'supabase') {
     await sb
@@ -422,7 +484,7 @@ export async function syncMediaItemToTarget(
 }
 
 export async function downloadMediaBuffer(
-  eventRow: { storage_target_id: string | null },
+  eventRow: { storage_target_id: string | null; storage_connection_id?: string | null },
   mediaRow: { storage_path: string | null; remote_file_id: string | null },
 ): Promise<Buffer> {
   const sb = getSupabaseAdmin();
@@ -432,6 +494,23 @@ export async function downloadMediaBuffer(
     if (!error && data) {
       return Buffer.from(await data.arrayBuffer());
     }
+  }
+  if (eventRow.storage_connection_id && mediaRow.remote_file_id) {
+    const { data: conn } = await sb
+      .from('storage_connections')
+      .select('*')
+      .eq('id', eventRow.storage_connection_id)
+      .maybeSingle();
+    if (!conn) throw new Error('Connected OAuth drive not found');
+    const provider = conn.provider as OAuthProvider;
+    const token = await mintOAuthAccessToken(provider, decryptSecret(conn.refresh_token_encrypted));
+    const url =
+      provider === 'gdrive'
+        ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(mediaRow.remote_file_id)}?alt=media&supportsAllDrives=true`
+        : `https://graph.microsoft.com/v1.0/me/drive/items/${encodeURIComponent(mediaRow.remote_file_id)}/content`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(`Remote OAuth download failed: ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
   }
   const resolved = await resolveEventTargetConfig(eventRow.storage_target_id);
   if (!resolved || !mediaRow.remote_file_id) {
@@ -461,10 +540,27 @@ export async function downloadMediaBuffer(
 }
 
 export async function deleteRemoteMedia(
-  eventRow: { storage_target_id: string | null },
+  eventRow: { storage_target_id: string | null; storage_connection_id?: string | null },
   remoteFileId: string | null,
 ): Promise<void> {
   if (!remoteFileId) return;
+  if (eventRow.storage_connection_id) {
+    const sb = getSupabaseAdmin();
+    const { data: conn } = await sb
+      .from('storage_connections')
+      .select('*')
+      .eq('id', eventRow.storage_connection_id)
+      .maybeSingle();
+    if (!conn) return;
+    const provider = conn.provider as OAuthProvider;
+    const token = await mintOAuthAccessToken(provider, decryptSecret(conn.refresh_token_encrypted));
+    const url =
+      provider === 'gdrive'
+        ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(remoteFileId)}?supportsAllDrives=true`
+        : `https://graph.microsoft.com/v1.0/me/drive/items/${encodeURIComponent(remoteFileId)}`;
+    await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    return;
+  }
   const resolved = await resolveEventTargetConfig(eventRow.storage_target_id);
   if (!resolved || resolved.config.kind === 'supabase') return;
   if (resolved.config.kind === 'gdrive') {
